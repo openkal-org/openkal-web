@@ -1,0 +1,6 @@
+target/
+mcpp.lock
+.claude/
+node_modules/
+examples/app/page/
+.xlings/
