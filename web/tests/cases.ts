@@ -238,6 +238,38 @@ export const cases: Record<string, Case> = {
     await third.close();
   },
 
+  "the files are gone back to as they were": async (_, guest, expect, outside, another) => {
+    const options = { volume: `${outside.volumes}back-${Date.now()}` };
+    const refused = (what: Promise<unknown>) => what.then(() => "", (error) => String(error.message));
+    const first = another(options);
+    await first.putFile("/work/in.txt", "letters");
+    await first.takeSnapshot("before the change");
+    expect((await refused(first.takeSnapshot("before the change"))).includes("there already"), "a name is taken once");
+    const module = await WebAssembly.compile(guest);
+    const program = await first.run({ module, arguments: ["guest", "file"], directory: "/work" });
+    expect((await program.ended).status === 0, "it wrote its file");
+    await first.takeSnapshot("after it");
+    await first.close();
+    const second = another({ ...options, from: "before the change" });
+    await second.opened();
+    expect(await second.fileSize("/work/out.txt") === undefined, "what was written since is not there");
+    expect(text(await second.readFile("/work/in.txt")) === "letters", "and what was is");
+    const names = (await second.snapshots()).map(({ name }) => name).join();
+    expect(names === "before the change,after it", names);
+    second.abandon();
+    // It is the volume from then on, and what it was before is gone back to as well.
+    const third = another(options);
+    expect(await third.fileSize("/work/out.txt") === undefined, "it stays as it was");
+    await third.removeSnapshot("before the change");
+    await third.close();
+    const fourth = another({ ...options, from: "after it" });
+    expect(text(await fourth.readFile("/work/out.txt")) === "LETTERS", "the later one is there");
+    const [only, ...others] = await fourth.snapshots();
+    expect(!others.length && Math.abs(Date.now() - only.taken) < 60_000, "one is left, with its time");
+    await fourth.close();
+    expect((await refused(another({ ...options, from: "nowhere" }).opened())).includes("no snapshot nowhere"), "one that is not");
+  },
+
   "a volume that is open is not opened twice": async (_, guest, expect, outside, another) => {
     if (!outside.alone) return;
     const options = { volume: `${outside.volumes}twice-${Date.now()}` };

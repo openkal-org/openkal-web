@@ -21,10 +21,11 @@ extern "C" {
     volume().limit(static_cast<Size>(bytes));
 }
 // The volume that is kept, by the worker that has its file: what is there is read, and that worker
-// then runs until it is told to finish.
-[[gnu::used]] int page_store_open(double most) {
+// then runs until it is told to finish. With the name of a snapshot it is the volume as it was
+// then.
+[[gnu::used]] int page_store_open(double most, const char* from, std::size_t size) {
     names::all();
-    return store().open(port::medium(), static_cast<Size>(most), true);
+    return store().open(port::medium(), static_cast<Size>(most), true, {from, size});
 }
 [[gnu::used]] void page_store_run() {
     store().run();
@@ -45,6 +46,21 @@ extern "C" {
 [[gnu::used]] int page_store_refusal() {
     const Outside lock;
     return store().refusal();
+}
+
+[[gnu::used]] int page_take_snapshot(const char* name, std::size_t size) {
+    return control::take_snapshot({name, size});
+}
+[[gnu::used]] int page_remove_snapshot(const char* name, std::size_t size) {
+    return control::remove_snapshot({name, size});
+}
+// The length of its name, and the milliseconds since 1970 when it was taken.
+[[gnu::used]] std::size_t page_snapshot(unsigned number, char* to, std::size_t room,
+                                        double* taken) {
+    Size at = 0;
+    const std::size_t size = control::snapshot(number, to, room, at);
+    *taken = static_cast<double>(at / 1'000'000);
+    return size;
 }
 
 [[gnu::used]] unsigned page_new_file(int executable) {

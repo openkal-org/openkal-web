@@ -2,7 +2,9 @@
 import { spawn, type Port } from "./workers/agent.ts";
 import { keepsFiles } from "./kept.ts";
 import { kLeast } from "./memories.ts";
-import type { FromKeeper, ProgramAsked, SecretAsked, ToKeeper } from "./workers/messages.ts";
+import type { FromKeeper, ProgramAsked, SecretAsked, Snapshot, ToKeeper } from "./workers/messages.ts";
+
+export type { Snapshot };
 import { refusal } from "./refusal.ts";
 
 export interface MachineOptions {
@@ -57,6 +59,11 @@ export interface MachineOptions {
    */
   volume?: string;
   capacity?: number;
+  /**
+   * The name of a snapshot of the volume (`Machine.takeSnapshot'): the files are as they were then, and what was done since is
+   * gone. The snapshots stay. For keeping what there is now as well, a snapshot of it is taken before.
+   */
+  from?: string;
   /**
    * Told what the programs do not say themselves: why one that another was to start was not begun, since that one learns
    * only that it was not.
@@ -158,6 +165,7 @@ export class Machine {
       translator: options.translator,
       network: options.network,
       volume: options.volume,
+      from: options.from ?? "",
       capacity: options.capacity ?? Infinity,
     });
     if (options.volume) globalThis.document?.addEventListener("visibilitychange", this.#hidden);
@@ -252,6 +260,27 @@ export class Machine {
     return this.#ask({ what: "save" });
   }
 
+  /**
+   * Gives a name, of 255 bytes at most, to the files as they are now. Programs go on, and it is of one moment. What is done
+   * after changes nothing in it, and takes room beside it until it is removed.
+   */
+  async takeSnapshot(name: string): Promise<void> {
+    const error = await this.#call("page_take_snapshot", name);
+    if (error) throw refusal(`the snapshot ${name}`, error);
+    await this.save();
+  }
+
+  async removeSnapshot(name: string): Promise<void> {
+    const error = await this.#call("page_remove_snapshot", name);
+    if (error) throw refusal(`the snapshot ${name}`, error);
+    await this.save();
+  }
+
+  /** In the order they were taken in. */
+  snapshots(): Promise<Snapshot[]> {
+    return this.#ask({ what: "snapshots" });
+  }
+
   /** Ends everything that runs. What was done before is written first. */
   async close(): Promise<void> {
     globalThis.document?.removeEventListener("visibilitychange", this.#hidden);
@@ -286,7 +315,7 @@ export class Machine {
   }
 
   #ask(asked: { what: "read"; path: string } | { what: "run"; program: ProgramAsked }
-       | { what: "opened" | "save" | "finish" }
+       | { what: "opened" | "save" | "snapshots" | "finish" }
        | { what: "call"; name: string; values: (number | string | Uint8Array)[] }): Promise<any> {
     const id = ++this.#asked;
     return new Promise((resolve, reject) => {

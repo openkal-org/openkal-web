@@ -37,6 +37,7 @@ export interface ToStore {
   stack: number;
   stackSize: number;
   volume: string;
+  from: string;
   capacity: number;
 }
 
@@ -64,13 +65,19 @@ export interface SecretAsked {
   bytes: Uint8Array<ArrayBuffer>;
 }
 
+/** The files of a volume as they were at one moment; when that was, in milliseconds since 1970. */
+export interface Snapshot {
+  name: string;
+  taken: number;
+}
+
 export type ToKeeper =
   | { say: "begin"; module: WebAssembly.Module; kernelMemory: number; files?: number; reserve?: number; least: number;
-      lenient: boolean; trusted: string[]; translator?: string; network?: string; secrets: boolean; volume?: string; capacity: number }
+      lenient: boolean; trusted: string[]; translator?: string; network?: string; secrets: boolean; volume?: string; from: string; capacity: number }
   | { say: "ask"; id: number; what: "call"; name: string; values: (number | string | Uint8Array)[] }
   | { say: "ask"; id: number; what: "read"; path: string }
   | { say: "ask"; id: number; what: "run"; program: ProgramAsked }
-  | { say: "ask"; id: number; what: "opened" | "save" | "finish" }
+  | { say: "ask"; id: number; what: "opened" | "save" | "snapshots" | "finish" }
   | { say: "tell"; name: string; values: (number | string | Uint8Array)[] };
 
 export type FromKeeper =

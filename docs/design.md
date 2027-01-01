@@ -108,8 +108,9 @@ every call, and is a queue in front of everything.
 Directories and names are in memory. The bytes of a file are in parts of 64 KiB, which are in memory, in the store, or
 in both.
 
-The store is [one file](https://github.com/openkal-org/okal/blob/main/docs/spec/volume.md) that one worker reads and writes, because the engines give a file to one worker
-alone. It is the simplest form that has the property the whole depends on: it is always the volume of one moment.
+The store is [one file](https://github.com/openkal-org/okal/blob/main/docs/spec/volume.md) that one worker reads and
+writes, because the engines give a file to one worker alone. It is the simplest form that has the property the whole
+depends on: it is always the volume of one moment.
 
 - **Changes go to new places.** Parts are written where nothing is, then a batch that names them, with a flush between.
   A cut leaves the batch valid or not, and the volume new or old.
@@ -119,6 +120,9 @@ alone. It is the simplest form that has the property the whole depends on: it is
   opened without reading them. The page gives a large file piece by piece, and the engine gets a module so. A file that
   is not all there yet has no name, and is no part of the volume when it is opened again.
 - **A miss does not stop others.** A task that needs a part lets the lock go and waits for it.
+- **The files can be gone back to as they were.** `takeSnapshot` gives a name to what there is, while programs run, and a
+  machine that is begun `from` it has that. It takes room only for what is changed later. With 5,000 files of 200 MB in
+  Node it takes 8 to 11 ms, and no more room; opening the volume takes as long with ten of them as with none.
 
 One file of the page's storage for each file of a program would leave the order of their changes to the engine, and
 opening a handle takes 0.1 ms (WebKit) to 14 ms (Firefox).

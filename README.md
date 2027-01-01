@@ -16,7 +16,8 @@ await program.ended;
 - **No special engine.** Shared memory and workers are enough: no stack switching, nothing of one browser alone.
 - **Images are started as they are.** okbc, a program of the page like any other, translates an aarch64 image or an okb as
   it is first started; the module is kept by the image's digest.
-- **Files outlast the page**, in one file that is whole wherever its writing is cut off, and are read as they are asked for.
+- **Files outlast the page**, in one file that is whole wherever its writing is cut off. They can be given a name as they
+  are, and be gone back to: `takeSnapshot("before")`, and later `new Machine({ …, from: "before" })`.
 - **The network by a carrier.** Programs reach each other by themselves, and what is outside through a carrier at the
   other end of a WebSocket, which carries the bytes. Without one nothing leaves the page.
 
@@ -42,7 +43,6 @@ KERNEL=… GUEST=… SERVE=… node --test web/tests/machine.test.ts            
 - [Design](docs/design.md) ([中文](docs/design.zh.md))
 - [What a carrier says](docs/spec/carrier.md)
 - [What an app says that has the page](docs/spec/host.md)
-- [How a volume is kept](https://github.com/openkal-org/okal/blob/main/docs/spec/volume.md) (okal)
 
 ## Examples
 

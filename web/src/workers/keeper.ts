@@ -8,7 +8,7 @@ import { digestOf, entered, type Readable } from "../okb.ts";
 import { Kernel, type KernelShare } from "../kernel.ts";
 import { refusal } from "../refusal.ts";
 import type {
-  FromKeeper, FromStore, FromTask, ProgramAsked, ProgramShare, ToKeeper, ToStore, ToTask,
+  FromKeeper, FromStore, FromTask, ProgramAsked, ProgramShare, Snapshot, ToKeeper, ToStore, ToTask,
 } from "./messages.ts";
 
 interface TaskWorker {
@@ -531,7 +531,7 @@ let hasVolume = false;
 let held = 0;
 
 /** Has the volume read from where it is kept, by a worker that then writes what changes. */
-function openVolume(volume: string, capacity: number) {
+function openVolume(volume: string, from: string, capacity: number) {
   hasVolume = true;
   const store = spawn("store");
   const ends = Promise.withResolvers<void>();
@@ -556,9 +556,11 @@ function openVolume(volume: string, capacity: number) {
   });
   const asked: ToStore = {
     kernel: share, worker: ++workers, stack: kernel.exports.page_take(kTaskStack) >>> 0,
-    stackSize: kTaskStack, volume, capacity,
+    stackSize: kTaskStack, volume, from, capacity,
   };
   store.post(asked);
+  // What was there is the volume until something is written.
+  if (from) opened = opened.then(save);
 }
 
 /** Everything that was done so far is where it is kept, if it is kept anywhere. */
@@ -569,6 +571,20 @@ async function save() {
   while (exports.page_store_settled() < ticket) await new Promise((resolve) => setTimeout(resolve, 2));
   const error = exports.page_store_refusal();
   if (error) throw refusal("the volume could not be written", error);
+}
+
+/** The snapshots there are, in the order they were taken in. */
+function snapshots(): Snapshot[] {
+  const { exports } = kernel, kTime = 8, kLongest = 255;
+  const at = exports.page_take(kTime + kLongest) >>> 0, all: Snapshot[] = [];
+  for (;;) {
+    const size = exports.page_snapshot(all.length, at + kTime, kLongest, at);
+    if (!size) break;
+    const bytes = kernel.bytes(at, kTime + size).slice();
+    all.push({ name: new TextDecoder().decode(bytes.subarray(kTime)), taken: new DataView(bytes.buffer).getFloat64(0, true) });
+  }
+  exports.page_give_back(at);
+  return all;
 }
 
 // What is said before the volume was read waits for that, in the order it was said in.
@@ -619,7 +635,7 @@ async function begins(message: ToKeeper & { say: "begin" }) {
   held = Math.min(message.files ?? Infinity, memories.largest(share.memory) * 0.75);
   kernel.exports.page_volume_limit(held);
   kernel.exports.page_secrets(Number(message.secrets));
-  if (message.volume) openVolume(message.volume, message.capacity);
+  if (message.volume) openVolume(message.volume, message.from, message.capacity);
   if (message.network)
     network = new Network(kernel, message.network, (servers) => {
       // The C library asks the name servers this file names.
@@ -648,6 +664,7 @@ function heardFromPage(message: ToKeeper) {
       switch (message.what) {
         case "opened": return answer(id, opened.then(() => hasVolume ? Infinity : held));
         case "save": return answer(id, opened.then(save));
+        case "snapshots": return answer(id, opened.then(snapshots));
         case "finish":
           kernel.exports.page_store_finish();
           return answer(id, closed);
