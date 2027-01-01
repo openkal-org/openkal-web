@@ -4,6 +4,7 @@ import { clearLacking, imageOf, isStopped, type Image } from "../image.ts";
 import { Images, type Asked, type Library, type Worker } from "../images.ts";
 import { guestOf, Kernel, kLeft, type Guest } from "../kernel.ts";
 import { kPage, sweeper } from "../sweep.ts";
+import type { Code } from "../written.ts";
 import { kAnswer, kThere, type FromTask, type ProgramShare, type ToTask } from "./messages.ts";
 import { roomHere } from "./room.ts";
 
@@ -27,6 +28,7 @@ function causeOf(failure: string): number {
 }
 
 let kernel: Kernel | undefined;
+let translates = false;
 let beginStack = () => {};
 let program = 0, task = 0;
 let room: number | undefined;
@@ -44,12 +46,12 @@ const places = new Map<number, { moduleNumber: number; module: WebAssembly.Modul
 /** The libraries it has, by their digests, and the digests by what tells their files. */
 const libraries = new Map<string, Library>(), digests = new Map<string, string>();
 
-/** Has the page's worker find a library's module, or have it made, and waits. */
-function bring(asked: Asked): Library | string {
+/** Has the page's worker find a module, or have it made, and waits; or why there is none. */
+function answered(ask: (answer: number) => void): { digest: string; module: WebAssembly.Module } | string {
   const own = kernel!, { exports } = own, at = exports.page_take(kAnswer.room) >>> 0;
   const here = () => new DataView(own.memory.buffer, at, kAnswer.room);
   here().setInt32(kAnswer.state, 0, true);
-  say({ say: "library", program, asked, answer: at }, "bytes" in asked ? [asked.bytes.buffer] : []);
+  ask(at);
   Atomics.wait(new Int32Array(own.memory.buffer), (at + kAnswer.state) / 4, 0);
   const view = here(), words = new TextDecoder(), file = view.getInt32(kAnswer.file, true);
   const isThere = view.getInt32(kAnswer.state, true) === kThere, digest = words.decode(own.bytes(at + kAnswer.digest, 64).slice());
@@ -58,19 +60,34 @@ function bring(asked: Asked): Library | string {
   if (!isThere) return why;
   try {
     const bytes = own.whole(exports.page_length_of(file), (offset, to, room) => exports.page_read_file(file, offset, to, room));
-    const module = new WebAssembly.Module(bytes), library = { digest, module, image: imageOf(module) };
-    libraries.set(digest, library);
-    if ("key" in asked && asked.key) digests.set(asked.key, digest);
-    return library;
+    return { digest, module: new WebAssembly.Module(bytes) };
   } catch (error) {
-    return `${"name" in asked ? asked.name : "a library"}: ${(error as Error).message}`;
+    return (error as Error).message;
   } finally {
     exports.page_close_file(file);
   }
 }
+function bring(asked: Asked): Library | string {
+  const made = answered((answer) => say({ say: "library", program, asked, answer }, "bytes" in asked ? [asked.bytes.buffer] : []));
+  if (typeof made === "string") return made;
+  const library = { ...made, image: imageOf(made.module) };
+  libraries.set(library.digest, library);
+  if ("key" in asked && asked.key) digests.set(asked.key, library.digest);
+  return library;
+}
+/** The module that has no function, for code that no thread went to yet. */
+let none: Pick<Library, "module" | "image"> | undefined;
+function translate(code?: Code): Pick<Library, "module" | "image"> | string {
+  if (!code && none) return none;
+  const made = answered((answer) => say({ say: "written", code, answer }));
+  if (typeof made === "string") return made;
+  const { module } = made, all = { module, image: imageOf(module) };
+  if (!code) none = all;
+  return all;
+}
 
 const loader = (own: Kernel): Worker => ({
-  libraries, digests, bring,
+  libraries, digests, bring, translate: translates ? translate : undefined,
   call(name, ...given) {
     const all = given.map(BigInt);
     while (all.length < 9) all.push(0n);
@@ -100,6 +117,7 @@ function placed(program: ProgramShare, isFirst: boolean, thread: bigint): Guest 
 keeper.listen((message: ToTask) => {
   if (message.say === "kernel") {
     const { worker, stack, stackSize } = message;
+    translates = message.translates;
     beginStack = () => kernel!.exports._emscripten_wasm_worker_initialize(worker, stack, stackSize);
     kernel = new Kernel(message.kernel, {
       start: (slot) => say({ say: "start", program, slot }),

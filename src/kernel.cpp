@@ -269,8 +269,8 @@ struct Entry {
 [[gnu::used]] std::size_t page_led_to(unsigned program, char* to, std::size_t room) {
     return control::led_to(program, to, room);
 }
-[[gnu::used]] void page_refused(unsigned program, int error) {
-    control::refused(program, error);
+[[gnu::used]] int page_refused(unsigned program, int error) {
+    return control::refused(program, error);
 }
 [[gnu::used]] void page_requested(unsigned program) {
     control::requested(program);

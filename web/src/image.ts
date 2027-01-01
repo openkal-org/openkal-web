@@ -23,6 +23,9 @@ export interface Image {
   opens?: boolean;
   /** Of such a library: the name others need it by. */
   library?: string;
+  /** Of code that a program wrote: where it is entered, and the beginning and the end of each part it was made of (M-30). */
+  written?: number[];
+  read?: number[];
   /** Of one that goes together with others as it is loaded: those it needs, and the words that its names of others are added to. */
   needed?: string[];
   bound?: Bound[];

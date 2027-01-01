@@ -11,6 +11,7 @@ import { Kernel, type KernelShare } from "../kernel.ts";
 import { refusal } from "../refusal.ts";
 import { kPage, sweeper } from "../sweep.ts";
 import { Translations } from "../translations.ts";
+import { codeOf, isSame, kExecutable, type Code } from "../written.ts";
 import {
   kAnswer, kNotThere, kThere, type FromKeeper, type FromStore, type FromTask, type ProgramAsked, type ProgramShare, type Snapshot,
   type ToKeeper, type ToStore, type ToTask,
@@ -99,7 +100,7 @@ function newWorker(): TaskWorker {
     (error) => gone(worker, String(error)),
   );
   toTask(worker, {
-    say: "kernel", kernel: share, worker: ++workers, stack, stackSize: kTaskStack,
+    say: "kernel", kernel: share, worker: ++workers, stack, stackSize: kTaskStack, translates: !!translator,
   });
   return worker;
 }
@@ -190,6 +191,10 @@ function heard(worker: TaskWorker, message: FromTask) {
         worker.told.set(found.digest, new Set(found.found.keys));
         answerAbout(message.answer, found);
       }, (error) => answerAbout(message.answer, error instanceof Error ? error.message : String(error)));
+    case "written":
+      return void written(message.code).then(
+        (found) => answerAbout(message.answer, { digest: "", found }),
+        (error) => answerAbout(message.answer, error instanceof Error ? error.message : String(error)));
     case "copy":
       return void copy(message.program, message.from, message.thread).catch(note);
     case "ended":
@@ -214,6 +219,7 @@ function heard(worker: TaskWorker, message: FromTask) {
         worker.ends = true;
         memories.drop(memory);
       }
+      tellShared();
       rests(worker);
     }
   }
@@ -229,7 +235,7 @@ function left(worker: TaskWorker) {
 function gone(worker: TaskWorker, failure?: string) {
   const program = programs.get(worker.program);
   if (program && failure) program.failure ??= failure;
-  if (worker.clears) memories.drop(worker.clears);
+  if (worker.clears) memories.drop(worker.clears), tellShared();
   const { slot, program: number } = worker;
   if (slot) kernel.exports.page_retire(slot);
   left(worker);
@@ -321,8 +327,15 @@ async function place(number: number, module: WebAssembly.Module, most: number, i
   start(number, slot, { isFirst: true });
 }
 
+/** What there is for all programs, where they share it: by that one of them sees how many it may begin at a time. */
+function tellShared() {
+  const { all, left } = memories.shared ?? { all: 0, left: 0 };
+  kernel.exports.page_shared(all, left);
+}
+
 /** What `begin' says the first task's slot is; the memory is given up where there is none. */
 function begunIn(memory: WebAssembly.Memory, begin: () => number): number {
+  tellShared();
   try {
     const slot = begin();
     if (slot) return slot;
@@ -330,6 +343,7 @@ function begunIn(memory: WebAssembly.Memory, begin: () => number): number {
   } catch (error) {
     memories.ending(memory);
     memories.drop(memory);
+    tellShared();
     throw error;
   }
 }
@@ -355,8 +369,7 @@ async function copy(number: number, from: number, thread: bigint) {
     start(number, slot, { thread });
   } catch (error) {
     programs.delete(number);
-    kernel.exports.page_refused(number, kNoMemory);
-    throw error;
+    if (kernel.exports.page_refused(number, kNoMemory)) throw error;
   }
 }
 
@@ -404,26 +417,32 @@ const overheard = new Map<number, Overheard>();
 
 /** Has okbc write a module from an image, as a program like any other, and keeps it among the user's own. */
 async function translate(own: string, digest: string, image: Uint8Array, okbc: string, told: (percent: number) => void): Promise<Translated> {
-  const { exports } = kernel;
   const from = `${own}/${digest}.image`, to = `${own}/${digest}.new`;
   putFile(from, image);
-  const outlet = exports.page_new_outlet();
-  const heard = new Overheard(told);
-  overheard.set(outlet, heard);
   try {
-    const number = await run({
-      module: okbc, arguments: ["okbc", from, "-o", to, "--partial", "--quiet", "--progress"], variables: {}, directories: [["/", "/"]], image: okbc,
-      streams: [outlet, outlet, outlet], memory: 2 ** 32, isLarge: true,
-    });
-    const { status, failure } = await new Promise<Ended>((ended) => awaited.set(number, ended));
-    if (status) throw new Error(failure || heard.reason || `okbc ended with ${status}`);
+    await okbcs([from, "-o", to, "--partial", "--quiet", "--progress"], okbc, told);
     const module = await withFile(to, compiled);
     return { module, path: translations.keep(own, digest, to, module) };
   } finally {
-    overheard.delete(outlet);
-    exports.page_close(outlet);
     kernel.call("page_remove", from);
     kernel.call("page_remove", to);
+  }
+}
+
+/** Runs okbc; throws what it says where it does not do what it is asked. */
+async function okbcs(asked: string[], okbc: string, told: (percent: number) => void) {
+  const { exports } = kernel, outlet = exports.page_new_outlet(), heard = new Overheard(told);
+  overheard.set(outlet, heard);
+  try {
+    const number = await run({
+      module: okbc, arguments: ["okbc", ...asked], variables: {}, directories: [["/", "/"]], image: okbc, streams: [outlet, outlet, outlet],
+      memory: 2 ** 32, isLarge: true,
+    });
+    const { status, failure } = await new Promise<Ended>((ended) => awaited.set(number, ended));
+    if (status) throw new Error(failure || heard.reason || `okbc ended with ${status}`);
+  } finally {
+    overheard.delete(outlet);
+    exports.page_close(outlet);
   }
 }
 
@@ -522,6 +541,38 @@ function madeOf(module: WebAssembly.Module, bytes: Uint8Array): Library {
   } };
 }
 
+// ---- code that programs write ----
+
+/** The modules made of code, for every program that writes the same at the same place; those that were asked for last are at the end. */
+const ofCode: { at: number; address?: number; read: number[]; code: Uint8Array; made: Library }[] = [];
+const kCode = 2048;
+
+/** The module of the code that a program wrote from where it is entered, or of none; made by okbc where there is none yet. */
+async function written(code: Code = { at: 65536, bytes: new Uint8Array(), address: 0 }): Promise<Library> {
+  const { at, bytes, address } = code;
+  const index = ofCode.findIndex((each) => each.at === at && each.address === address && isSame(each.code, codeOf(each.read, bytes, at)));
+  const found = index < 0 ? await moduleOfCode(code) : ofCode.splice(index, 1)[0];
+  ofCode.push(found);
+  if (ofCode.length > kCode) ofCode.shift();
+  return found.made;
+}
+let codeCount = 0;
+async function moduleOfCode({ at, bytes, address }: Code): Promise<(typeof ofCode)[number]> {
+  if (!translator) throw new Error("the program runs code that it wrote, and there is no okbc here to translate it");
+  const name = `/tmp/.okbc-${++codeCount}`, entry = address ? ["--entry", String(address)] : [];
+  putFile(name, bytes);
+  try {
+    await okbcs([name, "--written-at", String(at), ...entry, "-o", `${name}.wasm`, "--partial", "--quiet"], translator, () => {});
+    return await withFile(`${name}.wasm`, async (file) => {
+      const all = file.read(0, file.size) as Uint8Array<ArrayBuffer>, module = await WebAssembly.compile(all), { read = [] } = imageOf(module);
+      return { at, address, read, code: codeOf(read, bytes, at), made: madeOf(module, all) };
+    });
+  } finally {
+    kernel.call("page_remove", name);
+    kernel.call("page_remove", `${name}.wasm`);
+  }
+}
+
 /** Tells the worker that waits for it. */
 function answerAbout(at: number, answer: { digest: string; found: Library } | string) {
   const view = new DataView(kernel.memory.buffer, at, kAnswer.room), put = (where: number, text: string) => {
@@ -578,8 +629,8 @@ async function begin(number: number, isLarge = false) {
     await place(number, await moduleOf(number), most, isLarge);
   } catch (error) {
     const why = error instanceof NoMemory ? kNoMemory : error instanceof NotTranslated ? kNotSupported : kNotProgram;
-    kernel.exports.page_refused(number, why);
-    throw error;
+    // One that was ended as it was started is nobody's failure; whoever started it knows.
+    if (kernel.exports.page_refused(number, why)) throw error;
   }
 }
 
@@ -620,6 +671,7 @@ async function run(asked: ProgramAsked): Promise<number> {
       const error = kernel.call("page_file", number, asked.module);
       if (error) throw refusal(asked.module, error, kernel.text((to, room) => kernel.exports.page_led_to(number, to, room)));
       await begin(number, asked.isLarge);
+      if (!programs.has(number)) throw new Error(`${asked.module} was ended before it began`);
     } else {
       kernel.call("page_image", number, asked.image);
       await place(number, asked.module, asked.memory, asked.isLarge);
@@ -775,7 +827,7 @@ async function begins(message: ToKeeper & { say: "begin" }) {
     ended: (...end) => queueMicrotask(() => ended(...end)),
   });
   kernel.exports.__wasm_call_ctors();
-  provided = new Map([...kernel.openkal, ...kLoader.map((name) => [name, () => 0n] as const)]);
+  provided = new Map([...kernel.openkal, ...[...kExecutable, ...kLoader].map((name) => [name, () => 0n] as const)]);
   translations = new Translations(kernel);
   // Files have three quarters of it, or what was said.
   held = Math.min(message.files ?? Infinity, memories.largest(share.memory) * 0.75);

@@ -8,7 +8,7 @@ typedef unsigned int Size;
 KAL(kal_stdin); KAL(kal_stdout); KAL(kal_stream_write); KAL(kal_stream_read); KAL(kal_exit);
 KAL(kal_env_arg); KAL(kal_env_arg_count); KAL(kal_fs_preopen); KAL(kal_fs_open); KAL(kal_stream_of);
 KAL(kal_close); KAL(kal_task_start); KAL(kal_task_join); KAL(kal_task_wait); KAL(kal_task_wake);
-KAL(kal_alloc); KAL(kal_abort); KAL(kal_time_sleep); KAL(kal_terminal_props); KAL(kal_time_monotonic);
+KAL(kal_alloc); KAL(kal_memory_info); KAL(kal_abort); KAL(kal_time_sleep); KAL(kal_terminal_props); KAL(kal_time_monotonic);
 KAL(kal_process_spawn); KAL(kal_process_wait); KAL(kal_process_pipe); KAL(kal_process_terminate);
 KAL(kal_process_stop_requested); KAL(kal_process_end_as_requested); KAL(kal_process_job_terminate);
 KAL(kal_process_job_limit); KAL(kal_fs_open_dir); KAL(kal_fs_info); KAL(kal_env_image);
@@ -79,6 +79,18 @@ static Word copied(Word writes, Word unused) {
     return 9;
 }
 
+/* A copy that waits until it is asked to end, as the program it was made of does. */
+static Word word_of_requests;
+static Word waits(Word unused, Word other) {
+    (void)unused; (void)other;
+    unsigned* word = (unsigned*)(Size)word_of_requests;
+    for (Word tries = 0; !__atomic_load_n(word, __ATOMIC_SEQ_CST); ++tries) {
+        if (tries == 100) CALL1(kal_exit, 1);
+        CALL1(kal_time_sleep, 20000000);
+    }
+    return CALL1(kal_exit, 4);
+}
+
 static unsigned turn;
 static unsigned long long counted;
 
@@ -128,11 +140,51 @@ __attribute__((export_name("okbc.continue"))) void go_on(Word at) {
     __asm__("local.get %0\nglobal.set __stack_pointer" :: "r"(before));
 }
 
+/* In place of okbc where it is asked for code that a program wrote (FILE --written-at AT [--entry ENTRY] -o OUT ...): what okbc made of
+ * the same bytes before is /code/ENTRY-SUM.wasm, and /code/none.wasm that of no entry. Of what it lacks it puts the bytes in /lacks,
+ * by AT-ENTRY-SUM, for code.ts to have it made. */
+static Size put(char* to, Size at, const char* text) { while (*text) to[at++] = *text++; to[at] = 0; return at; }
+static Word copies(Word root, const char* from_name, const char* to_name, unsigned* sum) {
+    static char bytes[4096]; Word from = 0, to = 0;
+    if (CALL5(kal_fs_open, root, P(from_name + 1), length(from_name + 1), 1, P(&from))) return 1;
+    if (to_name && CALL5(kal_fs_open, root, P(to_name + 1), length(to_name + 1), 6, P(&to))) return 2;
+    for (Word some; (some = CALL3(kal_stream_read, CALL2(kal_stream_of, 3, from), P(bytes), 4096)) > 0;) {
+        for (Word i = 0; sum && i < some; ++i) *sum = (*sum ^ (unsigned char)bytes[i]) * 16777619u;
+        if (to_name) CALL3(kal_stream_write, CALL2(kal_stream_of, 3, to), P(bytes), some);
+    }
+    return 0;
+}
+static Word writes_code(const char* of) {
+    static char made[96], lacks[128], at[32], given[64], text[64]; Word root = 0, size = 0;
+    CALL5(kal_fs_preopen, 0, P(&root), P(text), 64, P(&size));
+    at[CALL3(kal_env_arg, 3, P(at), 31)] = 0;
+    unsigned sum = 2166136261u;
+    if (copies(root, of, 0, &sum)) return 1;
+    int k = 23; static char digits[24];
+    do digits[--k] = (char)('0' + sum % 10), sum /= 10; while (sum);
+    Size n = put(made, 0, "/code/none"), m = put(lacks, put(lacks, put(lacks, 0, "/lacks/"), at), "-");
+    given[CALL3(kal_env_arg, 4, P(given), 63)] = 0;
+    const int has_entry = same(given, "--entry");
+    if (has_entry) {
+        given[CALL3(kal_env_arg, 5, P(given), 63)] = 0;
+        n = put(made, put(made, put(made, put(made, 0, "/code/"), given), "-"), digits + k);
+        m = put(lacks, m, given);
+    }
+    put(made, n, ".wasm"), put(lacks, put(lacks, m, "-"), digits + k);
+    given[CALL3(kal_env_arg, has_entry ? 7 : 5, P(given), 63)] = 0;
+    const Word failed = copies(root, made, given, 0);
+    if (failed == 1) { copies(root, of, lacks, 0); say("nothing was made before of "); say(made); }
+    return failed;
+}
+
 static Word program(Word a, Word b) {
     (void)a; (void)b;
     static char what[128];
     Word size = CALL3(kal_env_arg, 1, P(what), 127);
     what[size > 0 ? size : 0] = 0;
+    static char how[16];
+    CALL3(kal_env_arg, 2, P(how), 15);
+    if (same(how, "--written-at")) return writes_code(what);
     if (what[0] == '/') {         /* in place of okbc: the module it writes is this program's own */
         static char to[128], bytes[4096]; Word root = 0, from = 0, out = 0, n = CALL3(kal_env_arg, 3, P(to), 127);
         Word image = 0; CALL5(kal_fs_preopen, 0, P(&root), P(bytes), 64, P(&image));
@@ -280,6 +332,12 @@ static Word program(Word a, Word b) {
         number(pieces * 16); say("\n");
         return 0;
     }
+    if (same(what, "share")) {    /* how much there is for all programs, and what none has, in MiB */
+        struct { Size size, present; Word total, available; } all = { .size = 24 };
+        number(CALL1(kal_memory_info, P(&all))); say(" "); number(all.present); say(" ");
+        number(all.total >> 20); say(" "); number(all.available >> 20); say("\n");
+        return 0;
+    }
     if (same(what, "copy")) {     /* what the copy says, how it ends, and what is left here as it was */
         static char stack[16384] __attribute__((aligned(16))); static char text[8];
         Word reads, writes, process; int status = 5, by = 5;
@@ -292,6 +350,28 @@ static Word program(Word a, Word b) {
         say(" "); number(CALL3(kal_process_wait, process, P(&status), P(&by)));
         say(" "); number(status); number(by); number(marker); say("\n");
         return 0;
+    }
+    if (same(what, "starts-slowly")) { /* another one, which is asked to end before it began; this one is told of it */
+        Word process; int by = 9;
+        word_of_requests = CALL0(kal_process_stop_requested);
+        say("starting\n");
+        Word error = start("/bin/large", "hello", (struct how){0}, 0, &process);
+        number(error); say(" "); number(error ? 0 : ended(process, &by)); say(" "); number(by);
+        CALL3(kal_task_wait, word_of_requests, 0, 2000000000);  /* one is over before the other is told, or after */
+        say(" "); number(__atomic_load_n((unsigned*)(Size)word_of_requests, __ATOMIC_SEQ_CST)); say("\n");
+        return 5;
+    }
+    if (same(what, "copies")) {   /* itself, with much to copy, as it is asked to end: the copy hears of it too */
+        static char stack[16384] __attribute__((aligned(16)));
+        Word process; int by = 9; const Size much_more = 48 << 20;
+        word_of_requests = CALL0(kal_process_stop_requested);
+        char* all = (char*)(Size)CALL2(kal_alloc, much_more, 16);
+        for (Size at = 0; at < much_more; at += 4096) all[at] = 1;
+        say("copying\n");
+        CALL1(kal_time_sleep, 15000000);
+        Word error = kal_space_start(P(&waits), 0, P(stack + sizeof stack), P(&process), 0, 0, 0, 0, 0);
+        number(error); say(" "); number(error ? 0 : ended(process, &by)); say("\n");
+        return 5;
     }
     if (same(what, "secret")) {   /* what each operation says; the last is there for the next that asks */
         Word store = 0; static char text[8];

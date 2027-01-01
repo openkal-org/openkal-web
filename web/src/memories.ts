@@ -286,12 +286,24 @@ export class Memories {
       `${this.#total === undefined ? "" : ` of ${mib(this.#total)}`}, ${mib(this.#returning)} are not back yet`);
   }
 
-  /** How far the next one is to grow. */
-  #given(wanted: number, least: number, kind: Kind): number {
-    if (this.#total === undefined) return wanted;
+  /** What programs may have together, and what of that none has; nothing where each has as much as it asks for. */
+  #shared(): { all: number; left: number } | undefined {
+    if (this.#total === undefined) return undefined;
     const all = this.#total - this.#kernel;
     const held = this.#spare.reduce((sum, spare) => sum - this.#most.get(spare)!, this.#reserved - this.#kernel);
-    const own = Math.max(Math.min(all * kind.part, kind.enough), all * kind.ofMuch), left = all - held;
+    return { all, left: Math.max(0, all - held) };
+  }
+  /** The same in bytes. */
+  get shared(): { all: number; left: number } | undefined {
+    const shared = this.#shared();
+    return shared && { all: shared.all * kUnit, left: shared.left * kUnit };
+  }
+
+  /** How far the next one is to grow. */
+  #given(wanted: number, least: number, kind: Kind): number {
+    const shared = this.#shared();
+    if (!shared) return wanted;
+    const { all, left } = shared, own = Math.max(Math.min(all * kind.part, kind.enough), all * kind.ofMuch);
     return Math.min(wanted, Math.max(least, Math.floor(Math.min(own, kind === kLarge ? left : left / 2))));
   }
 
