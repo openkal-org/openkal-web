@@ -113,6 +113,20 @@ test("a machine has what the ones before it had, though the engine was not asked
   }
 });
 
+test("a program waits for the memory of one that is over, however long that takes to be cleared", async () => {
+  const memories = new Memories(128 * kMiB, 2 ** 29, () => {}, () => {}, new Range(2 ** 33));
+  await memories.kernels(2 ** 26);
+  const first = await memories.make(kUnit, 2 ** 32, kLarge), others = [];
+  for (;;) {
+    const other = await memories.make(kUnit, 2 ** 32, kLarge).catch((error) => assert.ok(error instanceof NoMemory));
+    if (!other) break;
+    others.push(other);
+  }
+  memories.ending(first);
+  setTimeout(() => assert.ok(memories.keep(first, 0)), 1500);
+  assert.equal(await memories.make(kUnit, 2 ** 32, kLarge), first);
+});
+
 test("what the page has as garbage is asked back where there is little", async () => {
   const range = new Range(1920 * kMiB), begun = Date.now();
   let ofPage = range.taken = range.all - 64 * 16, asked = 0;
