@@ -38,6 +38,8 @@ export const kPassing: Kind = { part: 0, enough: 0, ofMuch: 0 };
 
 /** For so many ms what others had may be on its way back to the engine. */
 const kPatience = 1000;
+/** And so many where nothing runs yet: a page that is loaded again, or begins another machine, waits for what the one before had. */
+const kFirst = 10_000;
 
 /** From where to where a memory was written to. */
 export type Part = [begin: number, end: number];
@@ -167,7 +169,7 @@ export class Memories {
         this.#kernel = units;
         return this.#made(memory, units);
       }
-      if (Date.now() - begun < kPatience) continue;
+      if (Date.now() - begun < (units > kStep ? kPatience : kFirst)) continue;
       if (units <= kStep) throw new NoMemory("there is no memory for the kernel");
       units = Math.max(kStep, Math.ceil(units / 2));
     }
@@ -203,7 +205,8 @@ export class Memories {
         this.#again(initial, enough, given) ?? this.#again(initial, given);
       if (memory) return memory;
       const isReturning = this.#returning || (this.#total !== undefined && this.#reserved + given <= this.#limit);
-      if (Date.now() - begun <= (isReturning ? kPatience : kMoment)) continue;
+      const waited = Date.now() - begun;
+      if (waited <= (isReturning ? kPatience : kMoment)) continue;
       // The largest there is, then: made anew, or left by another.
       for (let units = given; units > least; ) {
         units = Math.max(least, units - Math.ceil(given / 8));
@@ -213,6 +216,7 @@ export class Memories {
         this.#total ??= this.#reserved;
         return smaller;
       }
+      if (this.#total !== undefined && this.#reserved === this.#kernel && waited < kFirst) continue;
       if (!this.#spare.length) {
         // The engine has less than it seemed to have: from now on the parts are of that.
         if (this.#total !== undefined) this.#total = Math.min(this.#total, this.#reserved);
