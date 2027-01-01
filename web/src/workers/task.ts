@@ -2,7 +2,6 @@
 import { maker } from "./agent.ts";
 import { clearLacking, imageOf, namesFor } from "../image.ts";
 import { guestOf, Kernel, kLeft } from "../kernel.ts";
-import { thereIs } from "../memories.ts";
 import type { FromTask, ToTask } from "./messages.ts";
 import { roomHere } from "./room.ts";
 
@@ -54,7 +53,6 @@ keeper.listen((message: ToTask) => {
     });
     return;
   }
-  if (message.say === "measure") return say({ say: "measured", units: thereIs() });
   const { slot } = message;
   const level = message.say === "carry on" ? message.level : 0;
   const { module, memoryNumber, lenient, number } = message.program;

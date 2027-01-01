@@ -13,13 +13,11 @@ export interface ProgramShare {
 /** To a worker of tasks: what it has of its own, and then a task at a time. */
 export type ToTask =
   | { say: "kernel"; kernel: KernelShare; worker: number; stack: number; stackSize: number }
-  | { say: "measure" }
   | { say: "run"; program: ProgramShare; slot: number; thread: bigint; isFirst: boolean }
   | { say: "carry on"; program: ProgramShare; slot: number; level: number };
 
 export type FromTask =
   | { say: "start"; program: number; slot: number }
-  | { say: "measured"; units: number }
   | { say: "output" }
   | { say: "deeper"; program: number; slot: number; level: number }
   | { say: "spawn"; program: number }
@@ -73,7 +71,7 @@ export interface Snapshot {
 
 export type ToKeeper =
   | { say: "begin"; module: WebAssembly.Module; kernelMemory: number; files?: number; reserve?: number; least: number;
-      lenient: boolean; trusted: string[]; translator?: string; network?: string; secrets: boolean; volume?: string; from: string; capacity: number; room?: number }
+      lenient: boolean; trusted: string[]; translator?: string; network?: string; secrets: boolean; volume?: string; from: string; capacity: number }
   | { say: "ask"; id: number; what: "call"; name: string; values: (number | string | Uint8Array)[] }
   | { say: "ask"; id: number; what: "read"; path: string }
   | { say: "ask"; id: number; what: "run"; program: ProgramAsked }
@@ -82,8 +80,6 @@ export type ToKeeper =
 
 export type FromKeeper =
   | { say: "noted"; text: string }
-  /** What there is for memories, as it was measured: a page's next machine need not ask. */
-  | { say: "room"; units: number }
   | { say: "translating"; name: string; percent: number }
   | { say: "answer"; id: number; value?: unknown; error?: string }
   | { say: "output"; outlet: number; bytes: Uint8Array<ArrayBuffer> }

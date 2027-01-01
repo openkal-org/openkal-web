@@ -600,28 +600,11 @@ function answer(id: number, asked: Promise<unknown>) {
     say({ say: "answer", id, error: error instanceof Error ? error.message : String(error) }));
 }
 
-/** What there is for all memories, as a worker finds that is ended after. */
-function measured(): Promise<number> {
-  const port = spawn("task");
-  return new Promise<number>((resolve, reject) => {
-    port.listen((message: FromTask) => {
-      if (message.say === "measured") resolve(message.units);
-    }, reject);
-    port.post({ say: "measure" } satisfies ToTask);
-  }).finally(() => port.end());
-}
-
 async function begins(message: ToKeeper & { say: "begin" }) {
   lenient = message.lenient;
   trusted = message.trusted;
   translator = message.translator;
-  const measure = async () => {
-    if (message.room !== undefined) return message.room;
-    const units = await measured();
-    say({ say: "room", units });
-    return units;
-  };
-  memories = await Memories.of(message.least, message.reserve, measure, dropped);
+  memories = new Memories(message.least, message.reserve, dropped);
   share = { module: message.module, memory: await memories.kernels(message.kernelMemory) };
   kernel = new Kernel(share, {
     start: () => {},

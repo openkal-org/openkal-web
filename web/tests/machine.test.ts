@@ -49,7 +49,7 @@ for (const [name, body] of Object.entries(cases))
 
 test("the kernel's memory has its size from the beginning, and each memory a number", async () => {
   // Why it must not grow is said in memories.ts; what happens where it does is seen in one page of eight.
-  const memories = await Memories.of(2 ** 28, undefined, async () => Infinity, () => {}), own = await memories.kernels(2 ** 28);
+  const memories = new Memories(2 ** 28, undefined, () => {}, () => Infinity), own = await memories.kernels(2 ** 28);
   assert.equal(own.buffer.byteLength, memories.largest(own));
   const [one, other] = [await memories.make(65536, 2 ** 29, kLarge), await memories.make(65536, 2 ** 29, kLarge)];
   assert.equal(new Set([own, one, other].map((memory) => memories.numberOf(memory))).size, 3);
@@ -57,8 +57,9 @@ test("the kernel's memory has its size from the beginning, and each memory a num
 
 test("where memories share a range, a part of it is left to the engine", async () => {
   const kMiB = 2 ** 20, all = 1920 * kMiB;
-  const memories = await Memories.of(128 * kMiB, undefined, async () => all / kUnit, () => {});
-  let taken = (await memories.kernels(2 ** 30)).buffer.byteLength;
+  let taken = 0;
+  const memories = new Memories(128 * kMiB, undefined, () => {}, () => (all - taken) / kUnit);
+  taken = (await memories.kernels(2 ** 30)).buffer.byteLength;
   for (;;) {
     const memory = await memories.make(kUnit, 2 ** 32, kLarge).catch((error) => assert.ok(error instanceof NoMemory));
     if (!memory) break;
