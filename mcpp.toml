@@ -8,7 +8,7 @@ authors     = ["mcpplibs"]
 repo        = "https://github.com/openkal-org/openkal-web"
 
 [dependencies]
-mcpplibs.okal = { git = "https://github.com/openkal-org/okal", rev = "83f0fc0d666dff7d228ef49e85beebadd7b04caf" }
+mcpplibs.okal = { git = "https://github.com/openkal-org/okal", rev = "0a7564369dd068aef07cb631886b761d324dd4ea" }
 
 [build]
 sources = ["src/*.cpp"]

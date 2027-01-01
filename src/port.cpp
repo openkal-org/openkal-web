@@ -87,6 +87,10 @@ bool port::clear(Size to, Size size) {
 bool port::load(Size address, std::uint32_t& value) {
     return within(address, sizeof value) && page_load(static_cast<uint32_t>(address), &value);
 }
+// What was provided is there, so that only what is not the program's is refused above.
+bool port::has_lacked() {
+    return false;
+}
 // A program has one memory, which grows as far as it is used; the kernel clears what it gives out
 // again, and nothing tells one page of it from another.
 bool port::provide(unsigned, Size begin, Size size) {
