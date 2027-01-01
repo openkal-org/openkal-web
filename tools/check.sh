@@ -44,7 +44,7 @@ if wants ipad; then
   xcrun simctl list devices available | grep -B 100 "$device" | grep -E '^-- iOS|'"$device" | tail -2
   xcrun simctl bootstatus "$device" -b > /dev/null
   # Safari's first start takes longer there than `openurl' waits: it is started by a page nobody serves.
-  for attempt in 1 2 3 4 5; do if xcrun simctl openurl "$device" http://localhost/; then break; fi; sleep 10; done
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do if xcrun simctl openurl "$device" http://localhost/; then break; fi; sleep 10; done
   # What the machines of a page had of memory comes back late there, so the cases are shared by several pages.
   if ! PAGES=4 node web/tests/browser.ts -- bash -c 'xcrun simctl openurl "$0" "$1" && exec sleep 600' "$device"; then
     sleep 10  # the system writes its reports of what crashed

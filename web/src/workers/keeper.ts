@@ -615,7 +615,13 @@ async function begins(message: ToKeeper & { say: "begin" }) {
   lenient = message.lenient;
   trusted = message.trusted;
   translator = message.translator;
-  memories = await Memories.of(message.least, message.reserve, measured, dropped);
+  const measure = async () => {
+    if (message.room !== undefined) return message.room;
+    const units = await measured();
+    say({ say: "room", units });
+    return units;
+  };
+  memories = await Memories.of(message.least, message.reserve, measure, dropped);
   share = { module: message.module, memory: await memories.kernels(message.kernelMemory) };
   kernel = new Kernel(share, {
     start: () => {},

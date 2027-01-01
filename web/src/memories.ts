@@ -10,6 +10,11 @@ const kWhole = 65536; // 4 GiB
 const kMiB = 16;
 const kStep = 128 * kMiB;
 const kKernels = 512 * kMiB;
+/**
+ * Left to the engine, at most, where memories share a range: WebKit has the bytes of every `ArrayBuffer' in the same one, and
+ * ends the page's process where it finds no room for what came from the network.
+ */
+const kEngines = 256 * kMiB;
 /** What a program may grow to at least, where nothing else is said (`MachineOptions.least'). */
 export const kLeast = 384 * kMiB * kUnit;
 
@@ -106,14 +111,16 @@ export class Memories {
 
   /**
    * `least' is what a program may grow to at least, in bytes, or it is not begun. `total' is what all may reserve
-   * together, where that is known; otherwise `measure' asks a worker (`thereIs'). It is known before the first program has
-   * its memory, for that one would have what a later one needs.
+   * together, where that is known; otherwise `measure' asks a worker (`thereIs'), and an eighth of it is left to the engine.
+   * It is known before the first program has its memory, for that one would have what a later one needs.
    */
   static async of(least: number, total: number | undefined, measure: () => Promise<number>,
                   dropped: (memory: WebAssembly.Memory) => void): Promise<Memories> {
     if (total !== undefined) return new Memories(dropped, least, Math.floor(total / kUnit), Math.floor(total / kUnit));
     const all = await measure();
-    return new Memories(dropped, least, all < kEnough ? all : undefined);
+    if (all >= kEnough) return new Memories(dropped, least);
+    const ours = all - Math.min(kEngines, Math.ceil(all / 8));
+    return new Memories(dropped, least, ours, ours);
   }
 
   #made(memory: WebAssembly.Memory, units: number): WebAssembly.Memory {

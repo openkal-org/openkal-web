@@ -120,6 +120,8 @@ export interface End {
 const kMiB = 1 << 20;
 
 export class Machine {
+  /** What there is for the memories of this page, once a machine of it has measured that. */
+  static #room?: number;
   #keeper: Port;
   #answers = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
   #outlets = new Map<number, Shown>();
@@ -166,6 +168,7 @@ export class Machine {
       network: options.network,
       volume: options.volume,
       from: options.from ?? "",
+      room: Machine.#room,
       capacity: options.capacity ?? Infinity,
     });
     if (options.volume) globalThis.document?.addEventListener("visibilitychange", this.#hidden);
@@ -340,6 +343,9 @@ export class Machine {
       }
       case "noted":
         return this.#noted(message.text);
+      case "room":
+        Machine.#room = message.units;
+        return;
       case "translating":
         return this.#translating(message.name, message.percent);
       case "secret":

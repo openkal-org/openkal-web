@@ -70,7 +70,9 @@ every call, and is a queue in front of everything.
   (measured with an older iOS: 14 of 128 MiB, 3 of 512 MiB, none of 2 GiB). A worker that is ended after finds out how much
   there is before the first program has any; what it held is back in 3 ms. It asks in pieces of 256 MiB: WebKit gives three
   memories 4 GiB each, whatever they may grow to, and the others share a range, so that an iPhone has 16 GiB in four pieces
-  and 4.6 in those. Where that is less than 64 GiB the kernel has an
+  and 4.6 in those. The bytes of every `ArrayBuffer` lie in that range as well, and WebKit ends the page's process where
+  it finds no room for what the network brings (seen in a simulated iPad): an eighth, 256 MiB at most, is left to the
+  engine, and a page measures once, whatever machines it has. Where there is less than 64 GiB the kernel has an
   eighth, 512 MiB at most. Of the rest a program has a twelfth, or 256 MiB where that is less, or a thirty-second where that is more, and half of what
   is left at most; one with a large image has a quarter, or 1 GiB, or a sixth, or as much of it as there is; one that begins
   as a copy has the least there may be, for it begins another in a moment. What an ended
