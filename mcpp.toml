@@ -8,7 +8,7 @@ authors     = ["mcpplibs"]
 repo        = "https://github.com/openkal-org/openkal-web"
 
 [dependencies]
-mcpplibs.okal = { git = "https://github.com/openkal-org/okal", rev = "0088cb4b35ffb1d32dba40d2450f00045d6afe3c" }
+mcpplibs.okal = { git = "https://github.com/openkal-org/okal", rev = "6b95d61ca19ef9b5154609c07a4959929385670b" }
 
 [build]
 sources = ["src/*.cpp"]
@@ -23,5 +23,5 @@ main = "src/kernel.cpp"
 dialect_cxxflags = ["-sWASM_WORKERS", "-fno-exceptions", "-fno-rtti"]
 ldflags = [
   "-sWASM_WORKERS", "-sIMPORTED_MEMORY", "-sALLOW_MEMORY_GROWTH", "-sMAXIMUM_MEMORY=1gb",
-  "-sSTACK_SIZE=262144", "--no-entry", "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-Wl,--fatal-warnings",
+  "-sSTACK_SIZE=262144", "--no-entry", "-Wl,--export-table", "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-Wl,--fatal-warnings",
 ]

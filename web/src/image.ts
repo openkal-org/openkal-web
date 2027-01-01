@@ -70,9 +70,6 @@ function fuses(): boolean {
   return f(1 + e, 1 - e, -1) === -e * e;
 }
 
-/** The kernel has each function by the name `program_kal_…'. */
-const ofKernel = (kernel: WebAssembly.Exports, name: string) => kernel[`program_${name}`] as Function | undefined;
-
 /**
  * The functions a module is given: the kernel's own, called with nothing between, and for a name the
  * kernel does not have one that refuses. A module that cannot do without such a name is refused, unless
@@ -81,14 +78,14 @@ const ofKernel = (kernel: WebAssembly.Exports, name: string) => kernel[`program_
 export function namesFor(
   module: WebAssembly.Module,
   image: Image,
-  kernel: WebAssembly.Exports,
+  openkal: ReadonlyMap<string, Function>,
   lenient: boolean,
 ): Record<string, Function> {
   const names: Record<string, Function> = {};
   const missing: string[] = [];
   for (const { module: from, name } of WebAssembly.Module.imports(module)) {
     if (from !== "kal") continue;
-    const own = ofKernel(kernel, name);
+    const own = openkal.get(name);
     if (own) {
       names[name] = own;
       continue;
@@ -103,10 +100,10 @@ export function namesFor(
 }
 
 /** Tells the image, in the memory it was placed in, which of its weak names it does not have. */
-export function clearLacking(image: Image, kernel: WebAssembly.Exports, memory: WebAssembly.Memory) {
+export function clearLacking(image: Image, openkal: ReadonlyMap<string, Function>, memory: WebAssembly.Memory) {
   const view = new DataView(memory.buffer);
   for (const { name, at } of image.weak)
-    if (!ofKernel(kernel, name)) for (const word of at) view.setBigUint64(word, 0n, true);
+    if (!openkal.has(name)) for (const word of at) view.setBigUint64(word, 0n, true);
 }
 
 const kNotSupported = 7n;

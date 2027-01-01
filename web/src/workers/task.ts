@@ -65,9 +65,9 @@ keeper.listen((message: ToTask) => {
   let failure: string | undefined;
   try {
     const image = imageOf(module), isFirst = message.say === "run" && message.isFirst;
-    own.guest = guestOf(module, memory, namesFor(module, image, own.exports, lenient), isFirst,
+    own.guest = guestOf(module, memory, namesFor(module, image, own.openkal, lenient), isFirst,
       own.exports.page_deeper, (room ??= roomHere()), message.say === "run" ? message.thread : 0n);
-    if (isFirst) clearLacking(image, own.exports, memory);
+    if (isFirst) clearLacking(image, own.openkal, memory);
     if (level) own.exports.page_carry_on(slot, level);
     else own.exports.page_run(slot);
   } catch (error) {

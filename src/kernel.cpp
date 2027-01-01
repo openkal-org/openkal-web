@@ -15,8 +15,16 @@ extern "C" {
     std::free(bytes);
 }
 
+// openkal's functions: the address of each one's name, and its place in the module's table. Of two
+// words each, and so many.
+[[gnu::used]] const names::Name* page_names() {
+    return names::kAll.data();
+}
+[[gnu::used]] std::size_t page_name_count() {
+    return names::kAll.size();
+}
+
 [[gnu::used]] void page_volume_limit(double bytes) {
-    names::all();
     const Outside lock;
     volume().limit(static_cast<Size>(bytes));
 }
@@ -24,7 +32,6 @@ extern "C" {
 // then runs until it is told to finish. With the name of a snapshot it is the volume as it was
 // then.
 [[gnu::used]] int page_store_open(double most, const char* from, std::size_t size) {
-    names::all();
     return store().open(port::medium(), static_cast<Size>(most), true, {from, size});
 }
 [[gnu::used]] void page_store_run() {

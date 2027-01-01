@@ -57,6 +57,7 @@ const kGrowth = 256; // units: a program's memory grows by 16 MiB or by more
 export class Kernel {
   readonly exports: Record<string, any>;
   readonly memory: WebAssembly.Memory;
+  #openkal: Map<string, Function> | undefined;
   #guest: Guest | undefined;
   #bytes: Uint8Array;
   #guestBytes = new Uint8Array();
@@ -82,6 +83,24 @@ export class Kernel {
       wasi_snapshot_preview1: { fd_close: () => 0, fd_write: () => 0, fd_seek: () => 0 },
     });
     this.exports = instance.exports;
+  }
+
+  /** openkal's functions by their names, as a program's module imports them. */
+  get openkal(): ReadonlyMap<string, Function> {
+    if (this.#openkal) return this.#openkal;
+    const { page_names, page_name_count, __indirect_function_table: table } = this.exports;
+    const count = page_name_count() as number, kWord = 4;
+    const at = page_names() >>> 0, words = this.bytes(at, 2 * kWord * count);
+    const view = new DataView(words.buffer, words.byteOffset, words.length);
+    const nameAt = (address: number) => {
+      const kLongest = 64;
+      const bytes = this.bytes(address, kLongest);
+      return new TextDecoder().decode(bytes.slice(0, bytes.indexOf(0)));
+    };
+    return this.#openkal = new Map(Array.from({ length: count }, (_, index) => [
+      nameAt(view.getUint32(2 * kWord * index, true)),
+      table.get(view.getUint32(2 * kWord * index + kWord, true)) as Function,
+    ]));
   }
 
   /** The program whose task this worker runs, or none. */

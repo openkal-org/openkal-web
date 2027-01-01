@@ -227,7 +227,7 @@ function dropped(memory: WebAssembly.Memory) {
 async function place(number: number, module: WebAssembly.Module, most: number, isLarge = false) {
   const image = imageOf(module);
   // One that asks for what is not there is refused before any of it runs.
-  namesFor(module, image, kernel.exports, lenient);
+  namesFor(module, image, kernel.openkal, lenient);
   const kLargeImage = 16 << 20;
   const memory = await memories.make(image.end, most, isLarge || image.end > kLargeImage ? kLarge : kSmall);
   const slot = begunIn(memory, () => {
