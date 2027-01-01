@@ -115,6 +115,29 @@ every call, and is a queue in front of everything.
 - What programs write goes through one queue in the kernel, so that a screen shows it in the order it was written in,
   whichever worker wrote it.
 
+### Libraries that a program opens
+
+A program opens a library as it runs by openkal's loader (`oki_open` and the names beside it,
+[openkal-image](https://github.com/openkal-org/openkal-image/blob/main/docs/images.md)); `dlopen` is made of it. Here the
+page's side is that loader. A library is a module of its own, which okbc made of its image by itself, for every program
+alike (okbc, [docs/spec/module.md](https://github.com/openkal-org/okbc/blob/main/docs/spec/module.md), M-22 to M-28).
+
+- **What the loader knows lies in the program's memory**: which images there are, who holds them, which addresses are
+  theirs. Every task finds it there, and so does a copy of the program, without the workers telling each other.
+- **A task has an instance of a library from its first call of it on.** A call to an address of another image goes by a
+  table of the images to the instance this task has; where there is none, it is made then.
+- **The module is found as a program's is**: one that a signed okb brings, the user's own, one that came with the system,
+  or one that okbc makes now, while the task waits. Modules are kept by the image's digest, up to 64 MiB of them and those
+  that programs have; what programs of a module opened before, the next one has without asking.
+- A program whose image needs libraries that it was not translated with has them opened before it begins, and is refused
+  with the reason where one is not found.
+- Images end as in the other runners: held by who opened them, by those that need them and by the tasks that were started
+  in them, the last that began first. One that closes itself is returned to.
+- A name that the loader of a later version has is never provided by `lenient`.
+
+Where an initialiser of a library begins a copy of the program, the copy ends as the initialiser returns: what waits for
+it is the page's side, which is not copied.
+
 ## 4. Files
 
 Directories and names are in memory. The bytes of a file are in parts of 64 KiB, which are in memory, in the store, or
@@ -165,7 +188,7 @@ it. A page by itself has no store that others cannot read; without one `kal_secr
 | an end, in WebKit, of a module of okbc's first translation that computes and calls nothing | it does not look for the word that stops it: the program is over for all others, and its worker computes on with its memory. Such modules are made anew where okbc is there |
 
 A program that links something that is not provided is refused before it begins. With `lenient` it is begun, and the
-function answers that it is not supported.
+function answers that it is not supported, but for the loader's names (`oki_…`), which have no such answer.
 
 ## 7. How it is held to openkal
 
@@ -174,13 +197,14 @@ function answers that it is not supported.
 - The store is written to a medium that records every write. The volume is read again from the state after each of them,
   with what was not flushed present, absent, present in part, and torn; and work goes on over a volume that is cut off
   again and again.
-- The runner's cases run with Node and in WebKit, Firefox and Chromium.
+- The runner's cases run with Node and in WebKit, Firefox and Chromium. What openkal-image asks of a loader
+  (`examples/images/run.sh`) is among them, with its images as okbc translates them.
 - A program calls every function with whatever arguments, some thousand times from each of many beginnings. It may harm
   itself; a program beside it and one after it run as ever.
 
 ## 8. Measured
 
-An x86-64 desktop, 2026-12-31, release builds.
+An x86-64 desktop, 2026-12-31 and 2027-01-01, release builds.
 
 | | Node 26 | WebKit 27.2 |
 |---|---|---|
@@ -190,6 +214,8 @@ An x86-64 desktop, 2026-12-31, release builds.
 | 96 MiB written and read again, with 16 MiB of memory for files | 283 ms | 210 ms |
 | 8 MiB to a server on this machine and back | 100 ms | 82 ms |
 | xlings, 12 MB of machine code: `xlings --version` | 257 ms | 217 ms |
+| open a library that the worker has compiled before | 0.2–0.6 ms | |
+| Python 3.15 that imports ten extension modules, each a library: first, and later | 190 ms; 67–90 ms | |
 | an image of 1 MB of code: first start, translated in the page | | 1.98 s |
 | the same after the browser was started again; and once more | | 25 ms; 5 ms |
 

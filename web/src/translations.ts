@@ -74,8 +74,8 @@ export class Translations {
     return undefined;
   }
 
-  /** Keeps what okbc just wrote of an image, by the number the module says; those that were used least recently make room for it. */
-  keep(own: string, digest: string, written: string, module: WebAssembly.Module) {
+  /** Keeps what okbc just wrote of an image, by the number the module says; those that were used least recently make room for it. Gives where it is. */
+  keep(own: string, digest: string, written: string, module: WebAssembly.Module): string {
     const { translation = 1 } = imageOf(module), name = `${digest}-wasm32-${translation}`;
     // An okbc before the least makes no others: what it makes is taken, then.
     this.#least = Math.min(this.#least, translation);
@@ -83,10 +83,11 @@ export class Translations {
     const all = [...this.#files(own)].filter((file) => /^[0-9a-f]{64}-wasm32-\d+$/.test(file.name));
     let size = all.reduce((sum, file) => sum + file.size, 0);
     for (const file of all.sort((one, other) => one.modified - other.modified)) {
-      if (size <= kMost) return;
+      if (size <= kMost) break;
       if (file.name === name) continue;
       this.#kernel.call("page_remove", file.path);
       size -= file.size;
     }
+    return `${own}/${name}`;
   }
 }

@@ -1,6 +1,7 @@
 // What the runner has to do, wherever it runs.
 import { againFile } from "./again.ts";
 import { archive } from "./archive.ts";
+import { askedOf, installed, questions, unpacked } from "./images.ts";
 import type { End, Machine, MachineOptions, ProgramOptions } from "../src/machine.ts";
 
 type Expect = (held: boolean, what: string) => void;
@@ -15,6 +16,8 @@ export interface Outside {
   /** What names of volumes begin with; and whether whoever has one has it alone. */
   volumes: string;
   alone: boolean;
+  /** images.tgz. */
+  images: () => Promise<Uint8Array<ArrayBuffer>>;
 }
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -527,4 +530,13 @@ export const cases: Record<string, Case> = {
       expect(why === "/bin/tool leads to /opt/bin/tool.okrun: it is no program, or not one that can be started", why);
     }
   },
+
+  ...Object.fromEntries(Object.entries(questions).map(([name, all]): [string, Case] => [name, async (_, guest, expect, outside, another) => {
+    const machine = another({ lenient: true }); // one of them names addresses, which is not provided here
+    await installed(machine, await unpacked(await outside.images()));
+    for (const each of all) {
+      const wrong = await askedOf(machine, each);
+      expect(!wrong, wrong!);
+    }
+  }])),
 };

@@ -1,9 +1,10 @@
 // A worker that runs tasks of programs, one after another.
 import { maker } from "./agent.ts";
-import { clearLacking, imageOf, isStopped, namesFor, type Image } from "../image.ts";
+import { clearLacking, imageOf, isStopped, type Image } from "../image.ts";
+import { Images, type Asked, type Library, type Worker } from "../images.ts";
 import { guestOf, Kernel, kLeft, type Guest } from "../kernel.ts";
 import { kPage, sweeper } from "../sweep.ts";
-import type { FromTask, ProgramShare, ToTask } from "./messages.ts";
+import { kAnswer, kThere, type FromTask, type ProgramShare, type ToTask } from "./messages.ts";
 import { roomHere } from "./room.ts";
 
 const keeper = maker();
@@ -27,7 +28,7 @@ function causeOf(failure: string): number {
 
 let kernel: Kernel | undefined;
 let beginStack = () => {};
-let program = 0;
+let program = 0, task = 0;
 let room: number | undefined;
 /**
  * The memories of programs that this worker had, each in the one object it came in first. WebKit before 2026-11-19 reaches
@@ -36,19 +37,61 @@ let room: number | undefined;
  */
 const memories = new Map<number, WebAssembly.Memory>();
 /** The instances this worker has, by the number of the memory: the next task over it, or the next program of the module, takes less than another one. */
-const places = new Map<number, { moduleNumber: number; module: WebAssembly.Module; image: Image; guest: Guest }>();
+const places = new Map<number, { moduleNumber: number; module: WebAssembly.Module; image: Image; images: Images; number: number; guest: Guest }>();
+
+/** The libraries it has, by their digests, and the digests by what tells their files. */
+const libraries = new Map<string, Library>(), digests = new Map<string, string>();
+
+/** Has the page's worker find a library's module, or have it made, and waits. */
+function bring(asked: Asked): Library | string {
+  const own = kernel!, { exports } = own, at = exports.page_take(kAnswer.room) >>> 0;
+  const here = () => new DataView(own.memory.buffer, at, kAnswer.room);
+  here().setInt32(kAnswer.state, 0, true);
+  say({ say: "library", program, asked, answer: at }, "bytes" in asked ? [asked.bytes.buffer] : []);
+  Atomics.wait(new Int32Array(own.memory.buffer), (at + kAnswer.state) / 4, 0);
+  const view = here(), words = new TextDecoder(), file = view.getInt32(kAnswer.file, true);
+  const isThere = view.getInt32(kAnswer.state, true) === kThere, digest = words.decode(own.bytes(at + kAnswer.digest, 64).slice());
+  const why = words.decode(own.bytes(at + kAnswer.why, view.getInt32(kAnswer.size, true)).slice());
+  exports.page_give_back(at);
+  if (!isThere) return why;
+  try {
+    const bytes = own.whole(exports.page_length_of(file), (offset, to, room) => exports.page_read_file(file, offset, to, room));
+    const module = new WebAssembly.Module(bytes), library = { digest, module, image: imageOf(module) };
+    libraries.set(digest, library);
+    if ("key" in asked && asked.key) digests.set(asked.key, digest);
+    return library;
+  } catch (error) {
+    return `${"name" in asked ? asked.name : "a library"}: ${(error as Error).message}`;
+  } finally {
+    exports.page_close_file(file);
+  }
+}
+
+const loader = (own: Kernel): Worker => ({
+  libraries, digests, bring,
+  call(name, ...given) {
+    const all = given.map(BigInt);
+    while (all.length < 9) all.push(0n);
+    return own.openkal.get(name)!(...all);
+  },
+  startedAs: () => own.text((to, room) => own.exports.page_started_as(program, to, room)),
+  task: () => task,
+});
 
 /** An instance of the program's module over its memory, as a new one is. */
 function placed(program: ProgramShare, isFirst: boolean, thread: bigint): Guest {
-  const { memoryNumber, moduleNumber, lenient } = program, own = kernel!;
+  const { number, memoryNumber, moduleNumber, lenient } = program, own = kernel!;
   const before = places.get(memoryNumber), there = before?.moduleNumber === moduleNumber ? before : undefined;
   if (there?.guest.renew) {
+    if (there.number !== number) there.images.renewed();
+    there.number = number;
     there.guest.renew(isFirst, thread);
     return there.guest;
   }
   const module = program.module ?? there!.module, image = imageOf(module), memory = memories.get(memoryNumber)!;
-  const guest = guestOf(module, memory, namesFor(module, image, own.openkal, lenient), isFirst, own.exports.page_deeper, (room ??= roomHere()), thread);
-  places.set(memoryNumber, { moduleNumber, module, image, guest });
+  const images = new Images(own.openkal, { module, image }, memory, lenient, loader(own));
+  const guest = guestOf(module, memory, images, isFirst, own.exports.page_deeper, (room ??= roomHere()), thread);
+  places.set(memoryNumber, { moduleNumber, module, image, images, number, guest });
   return guest;
 }
 
@@ -82,11 +125,18 @@ keeper.listen((message: ToTask) => {
   // The stack is this worker's own in the kernel's memory; a task before may have left it anywhere.
   beginStack();
   program = number;
+  task = slot;
+  for (const digest of message.program.gone ?? []) libraries.delete(digest);
+  for (const { keys, digest, module } of message.program.libraries ?? []) {
+    if (!libraries.has(digest)) libraries.set(digest, { digest, module, image: imageOf(module) });
+    for (const key of keys) digests.set(key, digest);
+  }
   let failure: string | undefined;
   try {
     const isFirst = message.say === "run" && message.isFirst;
     own.guest = placed(message.program, isFirst, message.say === "run" ? message.thread : 0n);
-    if (isFirst) clearLacking(places.get(memoryNumber)!.image, own.openkal, memory);
+    const { image, images } = places.get(memoryNumber)!;
+    if (isFirst) clearLacking(image, images.names, memory);
     if (level) own.exports.page_carry_on(slot, level);
     else own.exports.page_run(slot);
   } catch (error) {

@@ -1,8 +1,10 @@
 // What the page, its worker (keeper.ts) and the workers of tasks (task.ts) say to each other.
+import type { Asked } from "../images.ts";
 import type { KernelShare } from "../kernel.ts";
+import type { News } from "../libraries.ts";
 
 /** A program as the worker of a task has it. A program that ended leaves its memory to a later one, so each has a number. */
-export interface ProgramShare {
+export interface ProgramShare extends News {
   number: number;
   memoryNumber: number;
   moduleNumber: number;
@@ -11,6 +13,13 @@ export interface ProgramShare {
   module?: WebAssembly.Module;
   memory?: WebAssembly.Memory;
 }
+
+/**
+ * What is answered about a library, in the kernel's memory: whether it is there, the number of the file its module is in, its
+ * digest, and a text that says why there is none.
+ */
+export const kAnswer = { state: 0, file: 4, size: 8, digest: 12, why: 76, room: 1100 } as const;
+export const kThere = 1, kNotThere = 2;
 
 /** To a worker of tasks: what it has of its own, and then a task at a time. */
 export type ToTask =
@@ -29,6 +38,8 @@ export type FromTask =
   | { say: "outside"; way: number }
   | { say: "secret"; number: number }
   | { say: "copy"; program: number; from: number; thread: bigint }
+  /** A library is opened, or called where this worker does not have it; `answer' is where that is to be said. */
+  | { say: "library"; program: number; asked: Asked; answer: number }
   | { say: "ended"; program: number; status: number; terminated: number }
   /** Its task is over; `isPlaced': it has an instance of the program's module over the memory. */
   | { say: "left"; slot: number; failure?: string; isPlaced: boolean }
