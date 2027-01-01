@@ -1,6 +1,6 @@
 // The page's worker: it has the kernel, makes the workers tasks run in and takes them away, and passes on
 // what the page asks and is told. It never waits, so that it can always be asked.
-import { maker, spawn, type Port } from "./agent.ts";
+import { endAll, maker, spawn, type Made } from "./agent.ts";
 import { imageOf, isImage, namesFor } from "../image.ts";
 import { kLarge, kPassing, kSmall, Memories, NoMemory, type Part } from "../memories.ts";
 import { Network } from "../network.ts";
@@ -12,7 +12,7 @@ import type {
 } from "./messages.ts";
 
 interface TaskWorker {
-  port: Port;
+  port: Made;
   /** Its own in the kernel's memory. */
   stack: number;
   slot: number;
@@ -61,6 +61,8 @@ const modules = new Map<string, { module: Promise<WebAssembly.Module>; size: num
 const kModules = 192 << 20;
 const idle: TaskWorker[] = [];
 let workers = 0;
+/** No worker is made any more. */
+let isLeaving = false;
 
 const toTask = (worker: TaskWorker, message: ToTask) => worker.port.post(message);
 
@@ -80,12 +82,12 @@ function newWorker(): TaskWorker {
 /** A worker that is not needed any more. One that is stopped as it runs may go on for a moment, on its stack. */
 function endWorker(worker: TaskWorker, isRunning = false) {
   const kMoment = 10_000;
-  worker.port.end();
-  setTimeout(() => kernel.exports.page_give_back(worker.stack), isRunning ? kMoment : 0);
+  void worker.port.end().then(() => setTimeout(() => kernel.exports.page_give_back(worker.stack), isRunning ? kMoment : 0));
 }
 
 function start(number: number, slot: number, { level = 0, thread = 0n, isFirst = false } = {}) {
   const program = programs.get(number);
+  if (isLeaving) return;
   if (!program) return kernel.exports.page_retire(slot);
   const worker = idle.pop() ?? newWorker();
   worker.slot = slot;
@@ -532,6 +534,7 @@ let held = 0;
 
 /** Has the volume read from where it is kept, by a worker that then writes what changes. */
 function openVolume(volume: string, from: string, capacity: number) {
+  if (isLeaving) return;
   hasVolume = true;
   const store = spawn("store");
   const ends = Promise.withResolvers<void>();
@@ -546,7 +549,7 @@ function openVolume(volume: string, from: string, capacity: number) {
     };
     store.listen((message: FromStore) => {
       if (message.say === "closed") {
-        store.end();
+        void store.end();
         ends.resolve();
       } else if (message.error === undefined) {
         isOpen = true;
@@ -591,6 +594,10 @@ function snapshots(): Snapshot[] {
 let waiting: ToKeeper[] | undefined;
 
 page.listen((message: ToKeeper) => {
+  if (message.say === "leave") {
+    isLeaving = true;
+    return void endAll().then(() => say({ say: "left" }));
+  }
   if (waiting) waiting.push(message);
   else heardFromPage(message);
 });

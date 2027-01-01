@@ -1,5 +1,5 @@
 // openkal in a page: files, terminals, and programs translated by okbc that use them.
-import { spawn, type Port } from "./workers/agent.ts";
+import { spawn, type Made } from "./workers/agent.ts";
 import { keepsFiles } from "./kept.ts";
 import { kLeast } from "./memories.ts";
 import type { FromKeeper, ProgramAsked, SecretAsked, Snapshot, ToKeeper } from "./workers/messages.ts";
@@ -120,11 +120,12 @@ export interface End {
 const kMiB = 1 << 20;
 
 export class Machine {
-  #keeper: Port;
+  #keeper: Made;
   #answers = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
   #outlets = new Map<number, Shown>();
   #ends = new Map<number, PromiseWithResolvers<End>>();
   #asked = 0;
+  #left?: ReturnType<typeof setTimeout>;
   #stopped?: Error;
   #noted: (text: string) => void;
   #translating: (name: string, percent: number) => void;
@@ -285,13 +286,21 @@ export class Machine {
   async close(): Promise<void> {
     globalThis.document?.removeEventListener("visibilitychange", this.#hidden);
     await this.#ask({ what: "finish" }).catch(() => {});
-    this.#keeper.end();
+    this.#leave();
   }
 
   /** Ends everything where it is, as the end of the page would: what was not saved is lost. */
   abandon() {
     globalThis.document?.removeEventListener("visibilitychange", this.#hidden);
-    this.#keeper.end();
+    this.#leave();
+  }
+
+  /** The keeper ends its workers before it is ended: nobody else knows what is on its way to them. */
+  #leave() {
+    if (this.#left) return;
+    const kPatience = 6000;
+    this.#left = setTimeout(() => void this.#keeper.end(), kPatience);
+    this.#say({ say: "leave" });
   }
 
   // A page that is not seen may be ended at any moment, without being told.
@@ -330,6 +339,11 @@ export class Machine {
   }
 
   #heard(message: FromKeeper) {
+    if (this.#left) {
+      if (message.say !== "left") return;
+      clearTimeout(this.#left);
+      return void this.#keeper.end();
+    }
     switch (message.say) {
       case "answer": {
         const waiting = this.#answers.get(message.id);
