@@ -56,6 +56,8 @@ export interface Engine {
    * has them back as soon as they are let go.
    */
   hold(units: number): Held | undefined;
+  /** Is asked for more than so much, which is all there is, and refuses; what this thread has as garbage goes. */
+  refuse(units: number): void;
 }
 export interface Held {
   letGo(): void;
@@ -77,8 +79,14 @@ const kEngine: Engine = {
       return undefined;
     }
   },
+  refuse(units) {
+    // What is given after all is garbage at once, and goes as the next is refused.
+    this.memory(1, units + kStep);
+  },
 };
 
+/** Where less is free somebody may have what nobody needs. */
+const kLittle = 1024 * kMiB;
 /** So much is enough for every program to have the most: nobody has to share. */
 const kEnough = 16 * kWhole;
 
@@ -97,6 +105,15 @@ function thereIs(engine: Engine): number {
   }
   for (const held of all) held.letGo();
   return free;
+}
+
+/**
+ * WebKit collects the garbage of a thread where it refuses that thread a memory, and nowhere else by itself. So where little is
+ * free more is asked for than there is; and the page does so too, which has of its files what it read and put.
+ */
+export function collect(engine: Engine = kEngine) {
+  const free = thereIs(engine);
+  if (free < kLittle) engine.refuse(free);
 }
 
 /** What memories may grow to together where so much is free, without what the largest take for nothing. */
@@ -132,13 +149,16 @@ export class Memories {
 
   /** Told of each that is not used again: the engine has its range back once nobody holds it. */
   readonly #dropped: (memory: WebAssembly.Memory) => void;
+  /** Asked to have the page collect its garbage. */
+  readonly #short: () => void;
 
   /**
    * `least' is what a program may grow to at least, in bytes, or it is not begun. `total' is what all may reserve together,
    * where somebody says it; otherwise it is what the engine has free (`thereIs'), if that is not enough for everybody.
    */
-  constructor(least: number, total: number | undefined, dropped: (memory: WebAssembly.Memory) => void, engine = kEngine) {
+  constructor(least: number, total: number | undefined, dropped: (memory: WebAssembly.Memory) => void, short: () => void, engine = kEngine) {
     this.#dropped = dropped;
+    this.#short = short;
     this.#engine = engine;
     this.#least = Math.ceil(least / kUnit);
     this.#limit = total === undefined ? Infinity : Math.floor(total / kUnit);
@@ -152,6 +172,11 @@ export class Memories {
     const free = thereIs(this.#engine);
     this.#engines = Math.max(this.#engines, Math.min(kEngines, Math.ceil(free / 8)));
     this.#total = Math.max(this.#total ?? 0, this.#reserved + usable(free) - this.#engines);
+  }
+
+  #collect() {
+    collect(this.#engine);
+    this.#short();
   }
 
   /** A new one, where that leaves the engine its part: nobody else takes that while it is held here. */
@@ -181,8 +206,8 @@ export class Memories {
    */
   async kernels(most: number): Promise<WebAssembly.Memory> {
     const wanted = Math.ceil(most / kUnit);
-    // Others that had nearly all of it are over, as a rule: this one is refused, and the engine has theirs back.
-    if (this.#isShared && thereIs(this.#engine) < kWhole) this.#engine.memory(1, 1), this.#look();
+    // Others that had nearly all of it are over, as a rule, and the engine has theirs back once it is made to look.
+    if (this.#isShared && thereIs(this.#engine) < kWhole) this.#collect(), this.#look();
     let units = this.#total === undefined ? wanted : Math.min(wanted, kKernels, Math.max(kStep, Math.floor(this.#total / 8)));
     for (const begun = Date.now(); ; await new Promise((resolve) => setTimeout(resolve, 20))) {
       const memory = this.#reserve(units, units);
@@ -217,6 +242,7 @@ export class Memories {
     if (wanted < initial) throw this.#none(initial);
     const least = Math.min(wanted, Math.max(initial, this.#least));
     const kMoment = 50;
+    let isAsked = false;
     // Where a program just ended, or a range is on its way back to the engine, there is one in a moment.
     for (let begun = Date.now(); ; await Promise.race([this.#kept.promise, new Promise((resolve) => setTimeout(resolve, 20))])) {
       this.#look();
@@ -228,6 +254,7 @@ export class Memories {
       if (memory) return memory;
       const isReturning = this.#returning || (this.#total !== undefined && this.#reserved + given <= this.#limit);
       const waited = Date.now() - begun;
+      if (!isAsked && this.#isShared) isAsked = true, this.#collect();
       if (waited <= (isReturning ? kPatience : kMoment)) continue;
       // The largest there is, then: made anew, or left by another.
       for (let units = given; units > least; ) {

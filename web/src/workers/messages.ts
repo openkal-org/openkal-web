@@ -88,6 +88,8 @@ export type ToKeeper =
 
 export type FromKeeper =
   | { say: "left" }
+  /** There is little memory: what the page has as garbage is to be collected. */
+  | { say: "collect" }
   | { say: "noted"; text: string }
   | { say: "translating"; name: string; percent: number }
   | { say: "answer"; id: number; value?: unknown; error?: string }

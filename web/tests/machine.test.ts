@@ -51,7 +51,7 @@ for (const [name, body] of Object.entries(cases))
 
 test("the kernel's memory has its size from the beginning, and each memory a number", async () => {
   // Why it must not grow is said in memories.ts; what happens where it does is seen in one page of eight.
-  const memories = new Memories(2 ** 28, undefined, () => {}), own = await memories.kernels(2 ** 28);
+  const memories = new Memories(2 ** 28, undefined, () => {}, () => {}), own = await memories.kernels(2 ** 28);
   assert.equal(own.buffer.byteLength, memories.largest(own));
   const [one, other] = [await memories.make(65536, 2 ** 29, kLarge), await memories.make(65536, 2 ** 29, kLarge)];
   assert.equal(new Set([own, one, other].map((memory) => memories.numberOf(memory))).size, 3);
@@ -70,8 +70,11 @@ class Range implements Engine {
     this.taken += units;
     return { letGo: () => void (this.taken -= units) };
   }
+  refuse() {
+    this.taken -= this.garbage, this.garbage = 0;
+  }
   memory(initial: number, most: number) {
-    if (this.taken + most > this.all) this.taken -= this.garbage, this.garbage = 0;
+    if (this.taken + most > this.all) this.refuse();
     if (this.taken + most > this.all) return undefined;
     this.taken += most;
     return new WebAssembly.Memory({ initial, maximum: most, shared: true });
@@ -88,7 +91,7 @@ const takenBy = async (memories: Memories) => {
 };
 
 test("where memories share a range, a part of it is left to the engine", async () => {
-  const range = new Range(1920 * kMiB), memories = new Memories(128 * kMiB, undefined, () => {}, range);
+  const range = new Range(1920 * kMiB), memories = new Memories(128 * kMiB, undefined, () => {}, () => {}, range);
   const taken = (await memories.kernels(2 ** 30)).buffer.byteLength + await takenBy(memories);
   assert.ok(taken > 1920 * kMiB * 0.75 && taken <= 1920 * kMiB * 0.875, `${taken / kMiB} MiB`);
 });
@@ -98,12 +101,21 @@ test("a machine has what the ones before it had, though the engine was not asked
   for (const rest of [0, 64, 300]) {
     const begun = Date.now(), before = range.taken;
     range.garbage = range.taken = range.all - rest * 16;
-    const memories = new Memories(128 * kMiB, undefined, () => {}, range);
+    const memories = new Memories(128 * kMiB, undefined, () => {}, () => {}, range);
     const kernel = await memories.kernels(2 ** 30), taken = kernel.buffer.byteLength + await takenBy(memories);
     assert.ok(Date.now() - begun < 9000, `${Date.now() - begun} ms`);
     assert.ok(taken > 1920 * kMiB * 0.7, `${taken / kMiB} of 1920 MiB where ${rest} were left, ${before}`);
     range.taken = range.garbage = 0;
   }
+});
+
+test("what the page has as garbage is asked back where there is little", async () => {
+  const range = new Range(1920 * kMiB), begun = Date.now();
+  let ofPage = range.taken = range.all - 64 * 16, asked = 0;
+  const memories = new Memories(128 * kMiB, undefined, () => {}, () => void (range.taken -= ofPage, ofPage = 0, ++asked), range);
+  await memories.kernels(2 ** 28);
+  await memories.make(kUnit, 2 ** 28, kLarge);
+  assert.ok(asked > 0 && Date.now() - begun < 1000, `asked ${asked} times, ${Date.now() - begun} ms`);
 });
 
 test("the translations that were used least recently make room for a new one", async () => {

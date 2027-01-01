@@ -1,7 +1,7 @@
 // openkal in a page: files, terminals, and programs translated by okbc that use them.
 import { spawn, type Made } from "./workers/agent.ts";
 import { keepsFiles } from "./kept.ts";
-import { kLeast } from "./memories.ts";
+import { collect, kLeast } from "./memories.ts";
 import type { FromKeeper, ProgramAsked, SecretAsked, Snapshot, ToKeeper } from "./workers/messages.ts";
 
 export type { Snapshot };
@@ -368,6 +368,8 @@ export class Machine {
       }
       case "noted":
         return this.#noted(message.text);
+      case "collect":
+        return collect();
       case "translating":
         return this.#translating(message.name, message.percent);
       case "secret":

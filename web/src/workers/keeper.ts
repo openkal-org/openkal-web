@@ -674,7 +674,7 @@ async function begins(message: ToKeeper & { say: "begin" }) {
   trusted = message.trusted;
   translator = message.translator;
   programsStopped = message.stopped;
-  memories = new Memories(message.least, message.reserve, dropped);
+  memories = new Memories(message.least, message.reserve, dropped, () => say({ say: "collect" }));
   share = { module: message.module, memory: await memories.kernels(message.kernelMemory) };
   kernel = new Kernel(share, {
     start: () => {},

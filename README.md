@@ -26,8 +26,9 @@ It is being built. Nothing is released, and what is described here changes witho
 ## What a page needs
 
 It is isolated (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`), because its
-workers share memory; one that is not is refused at once. One that wants its files kept when storage is short asks for
-that itself (`navigator.storage.persist()`). Safari is supported from 17.4 on; Firefox and Chromium as they are now.
+workers share memory; one that is not is refused. Where the server only gives files, a service worker isolates the page,
+which is loaded again once (`web/src/isolate.ts`). One that wants its files kept when storage is short asks for that
+itself (`navigator.storage.persist()`). Safari is supported from 17.4 on; Firefox and Chromium as they are now.
 
 ## Building and testing
 

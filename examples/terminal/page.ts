@@ -18,7 +18,7 @@ export async function writePage(directory: string, out: string, { isServed = fal
   const here = import.meta.dirname;
   await mkdir(out, { recursive: true });
   execFileSync(process.env.ESBUILD!, [
-    join(here, "main.ts"), ...["keeper", "task", "store"].map((name) => join(here, `../../web/src/workers/${name}.ts`)),
+    join(here, "main.ts"), ...["keeper", "task", "store", "isolating"].map((name) => join(here, `../../web/src/workers/${name}.ts`)),
     "--bundle", "--minify", "--log-level=warning", "--format=esm", "--target=es2024", "--entry-names=[name]", `--outdir=${out}`,
   ], { stdio: ["ignore", "ignore", "inherit"] });
   await copyFile(join(here, "index.html"), join(out, "index.html"));

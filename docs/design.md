@@ -77,8 +77,9 @@ every call, and is a queue in front of everything.
   buffers that may grow and hold nothing: they take addresses from the same range, and the engine has them back as soon as
   they are let go (60 of 1 GiB in 0.3 ms), where a memory's are its own until garbage is collected. WebKit gives three
   memories 4 GiB each, whatever they may grow to, and the others share what is left, which is taken into account. It collects
-  the garbage of a page where it refuses a memory, and not where it refuses a buffer, so a memory is asked for though the
-  buffers find nothing free (in a simulated iPad nothing was free for 10 s, and 4 GiB were as soon as a memory had been asked for). The bytes
+  the garbage of a thread where it refuses that thread a memory, and not where it refuses a buffer. So where little is free
+  the keeper asks for a memory that it will be refused, and has the page do the same: in a simulated iPad nothing was free any
+  more once the page had put 24 MB of files and another machine had begun, for as long as the page itself collected nothing. The bytes
   of every `ArrayBuffer` lie in that range as well, and WebKit ends the page's process where it finds no room for what the
   network brings (seen in a simulated iPad, in two of eight runs while the range was filled to measure it): an eighth, 256
   MiB at most, is held for the engine whenever a memory is made. Where there is less than 64 GiB the kernel has an
