@@ -95,7 +95,7 @@ async function inPage(address: string) {
 const pages = Number(process.env.PAGES ?? 1);
 try {
   for (let page = 1; page <= pages; ++page) await inPage(served.address + (pages > 1 ? `?${page}/${pages}` : ""));
-  if (!process.env.PROGRAM) await inPage(`http://localhost:${(plain.address() as AddressInfo).port}/?alone`);
+  if (!process.env.PROGRAM) await inPage(`http://127.0.0.1:${(plain.address() as AddressInfo).port}/?alone`);
 } finally {
   served.close();
   plain.close();

@@ -39,13 +39,9 @@ cd modules/carrier && mcpp test                                               # 
 KERNEL=… GUEST=… SERVE=… node --test web/tests/machine.test.ts                # the whole, with Node
 ```
 
-## Documents
+## Documents and examples
 
 - [Design](docs/design.md) ([中文](docs/design.zh.md))
 - [What a carrier says](docs/spec/carrier.md)
 - [What an app says that has the page](docs/spec/host.md)
-
-## Examples
-
-- [A page with a terminal](examples/terminal)
-- [A page as an app](examples/app)
+- Examples: [a page with a terminal](examples/terminal), [a page as an app](examples/app)
