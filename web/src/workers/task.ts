@@ -30,6 +30,8 @@ let kernel: Kernel | undefined;
 let beginStack = () => {};
 let program = 0, task = 0;
 let room: number | undefined;
+/** Whether the task this worker has now is its program's first. */
+const isMain = new WebAssembly.Global({ value: "i32", mutable: true }, 0);
 /**
  * The memories of programs that this worker had, each in the one object it came in first. WebKit before 2026-11-19 reaches
  * an instance's memory by that object as the memory grows, and fails where the object was collected before the instance.
@@ -90,7 +92,7 @@ function placed(program: ProgramShare, isFirst: boolean, thread: bigint): Guest 
   }
   const module = program.module ?? there!.module, image = imageOf(module), memory = memories.get(memoryNumber)!;
   const images = new Images(own.openkal, { module, image }, memory, lenient, loader(own));
-  const guest = guestOf(module, memory, images, isFirst, own.exports.page_deeper, (room ??= roomHere()), thread);
+  const guest = guestOf(module, memory, images, isFirst, own.exports.page_deeper, (room ??= roomHere()), isMain, thread);
   places.set(memoryNumber, { moduleNumber, module, image, images, number, guest });
   return guest;
 }
@@ -136,6 +138,7 @@ keeper.listen((message: ToTask) => {
     const isFirst = message.say === "run" && message.isFirst;
     own.guest = placed(message.program, isFirst, message.say === "run" ? message.thread : 0n);
     const { image, images } = places.get(memoryNumber)!;
+    isMain.value = Number(message.isMain);
     if (isFirst) clearLacking(image, images.names, memory);
     if (level) own.exports.page_carry_on(slot, level);
     else own.exports.page_run(slot);

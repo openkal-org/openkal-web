@@ -9,6 +9,8 @@ export interface Image {
   translation?: number;
   /** Where the word lies that stops the program as it computes. */
   stop?: number;
+  /** And the one by which a program that computes hears that it was asked for something (M-29). */
+  asked?: number;
   /** The names it asks for. */
   imports: string[];
   /** Those it can do without, and the words of the image that hold their addresses. */
@@ -55,6 +57,11 @@ export function stop({ stop }: Image, memory: WebAssembly.Memory) {
 }
 export function isStopped({ stop }: Image, memory: WebAssembly.Memory): boolean {
   return stop !== undefined && Atomics.load(new Int32Array(memory.buffer), stop / 4) !== 0;
+}
+
+/** Has the program look, at the next turn of a loop, whether it was asked to end: one that keeps such requests for itself. */
+export function ask({ asked }: Image, memory: WebAssembly.Memory) {
+  if (asked !== undefined) Atomics.store(new Int32Array(memory.buffer), asked / 4, 1);
 }
 
 /** Whether it is a module that can be run here. */

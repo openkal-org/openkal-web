@@ -98,6 +98,16 @@ static Word computes(Word a, Word b) {
     }
 }
 
+/* Whether the program's main thread runs here, as the runner says it (M-29). */
+__asm__(".globaltype okbc_main, i32\n.import_module okbc_main, okbc\n.import_name okbc_main, main\n");
+static Word is_main(Word to, Word unused) {
+    int is;
+    (void)unused;
+    __asm__("global.get okbc_main\nlocal.set %0" : "=r"(is));
+    if (to) *(Word*)(Size)to = is;
+    return is;
+}
+
 /* A call that is made elsewhere: what is called with, and what came of it. */
 __attribute__((import_module("okbc"), import_name("deeper"))) void deeper(Word);
 static int says;
@@ -238,6 +248,14 @@ static Word program(Word a, Word b) {
         while (!__atomic_load_n((unsigned*)(Size)word, __ATOMIC_SEQ_CST)) CALL3(kal_task_wait, word, 0, 0);
         say("asked\n");
         CALL0(kal_process_end_as_requested);
+    }
+    if (same(what, "hears")) {    /* the same while it computes, by the word that okbc looks at in a loop (M-29) */
+        Word word = CALL0(kal_process_stop_requested), task, other = 2;
+        CALL3(kal_task_start, P(&is_main), P(&other), P(&task)); CALL1(kal_task_join, task);
+        number(is_main(0, 0)); say(" "); number(other); say("\n");
+        while (!__atomic_exchange_n((unsigned*)120, 0, __ATOMIC_SEQ_CST)) {}
+        say("heard "); number(__atomic_load_n((unsigned*)(Size)word, __ATOMIC_SEQ_CST)); say("\n");
+        return 3;
     }
     if (same(what, "confine")) {  /* held to one directory, whatever a link in it says */
         Word root = 0, size, given = 0, process; int by; static char text[64];

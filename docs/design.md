@@ -65,6 +65,11 @@ every call, and is a queue in front of everything.
   long as the process of the page lives, with its memory and a processor, and after the page is loaded again; Chromium
   stops it after two seconds. So a page that is left waits until its programs were stopped, for 100 ms at most. A module
   that does not look is ended with its worker after 300 ms (6).
+- A program that keeps requests to end for itself is told of one in openkal's way, by a word it waits at. One that
+  computes calls nothing and would not look: the keeper writes another word as well, at which a module of okbc made from a
+  program of Linux looks in its loops, and the C library runs the program's handler there (okbc, docs/spec/module.md,
+  M-29). So an interruption typed at the terminal ends a loop of Python. Each worker knows whether the task it has is its
+  program's main thread, which alone runs handlers.
 - **A call that has no more stack is carried on by another worker.** An engine gives a worker's thread a stack of its own
   size, and WebKit's on Apple's systems is 512 KB: 474 calls of a function with 24 values, where a page has 26,360. A
   module of okbc counts what it uses of the room it is given. Where a call has none left, another worker of the same task

@@ -159,6 +159,17 @@ export const cases: Record<string, Case> = {
     expect(end.terminated && end.status === 2, `status ${end.status}`);
   },
 
+  "a program that computes hears of it as well, in its main thread": async (machine, guest, expect) => {
+    let shown = "";
+    const terminal = await machine.terminal(80, 24, (bytes) => void (shown += text(bytes)));
+    const program = await machine.run(
+      { module: await WebAssembly.compile(guest), arguments: ["guest", "hears"], terminal });
+    await until(() => shown.includes("1 0\r\n"));
+    terminal.type("\x03");
+    const end = await program.ended;
+    expect(shown.endsWith("heard 1\r\n") && end.status === 3, `it shows ${JSON.stringify(shown)}, status ${end.status}`);
+  },
+
   "a program starts another and reads what it writes": async (machine, guest, expect) => {
     const end = await runInstalled(machine, guest, "starts");
     expect(end.output === "it says: hello from /bin/guest\n7 0\n", `${JSON.stringify(end)}`);

@@ -1,7 +1,7 @@
 // The page's worker: it has the kernel, makes the workers tasks run in and takes them away, and passes on
 // what the page asks and is told. It never waits, so that it can always be asked.
 import { endAll, maker, spawn, type Made } from "./agent.ts";
-import { imageOf, isImage, namesFor, stop, type Image } from "../image.ts";
+import { ask, imageOf, isImage, namesFor, stop, type Image } from "../image.ts";
 import { copied, kLoader, type Asked } from "../images.ts";
 import { Libraries, type Library, type Those, type Told } from "../libraries.ts";
 import { kLarge, kPassing, kSmall, Memories, NoMemory, type Part } from "../memories.ts";
@@ -38,6 +38,8 @@ interface Program {
   module: WebAssembly.Module;
   memory: WebAssembly.Memory;
   image: Image;
+  /** The slot of its first task: its main thread. */
+  main: number;
   tasks: Set<TaskWorker>;
   libraries: Those;
   failure?: string;
@@ -108,6 +110,13 @@ function endWorker(worker: TaskWorker, isRunning = false) {
   void worker.port.end().then(() => setTimeout(() => kernel.exports.page_give_back(worker.stack), isRunning ? kMoment : 0));
 }
 
+/** A program that keeps requests to end for itself has one: it finds it as it next waits, or computes. */
+function requested(number: number) {
+  kernel.exports.page_requested(number);
+  const program = programs.get(number);
+  if (program) ask(program.image, program.memory);
+}
+
 function start(number: number, slot: number, { level = 0, thread = 0n, isFirst = false } = {}) {
   const program = programs.get(number);
   if (isLeaving) return;
@@ -124,7 +133,8 @@ function start(number: number, slot: number, { level = 0, thread = 0n, isFirst =
     ...(worker.has.get(memory) === moduleNumber ? {} : { module, memory }), ...libraries.news(worker.told, program.libraries),
   };
   worker.has.set(memory, moduleNumber);
-  toTask(worker, level ? { say: "carry on", program: share, slot, level } : { say: "run", program: share, slot, thread, isFirst });
+  const isMain = slot === program.main;
+  toTask(worker, level ? { say: "carry on", program: share, slot, isMain, level } : { say: "run", program: share, slot, isMain, thread, isFirst });
 }
 
 function numberOf(module: WebAssembly.Module): number {
@@ -170,7 +180,7 @@ function heard(worker: TaskWorker, message: FromTask) {
     case "spawn":
       return void begin(message.program).catch(note);
     case "request":
-      return kernel.exports.page_requested(message.program);
+      return requested(message.program);
     case "outside":
       return network?.stirred(message.way);
     case "secret":
@@ -307,7 +317,7 @@ async function place(number: number, module: WebAssembly.Module, most: number, i
     tellHoles(number, memory);
     return kernel.exports.page_begin(number, image.base, image.end, image.entry, memories.largest(memory));
   });
-  programs.set(number, { module, memory, image, tasks: new Set(), libraries: libraries.openedBy(module) });
+  programs.set(number, { module, memory, image, main: slot, tasks: new Set(), libraries: libraries.openedBy(module) });
   start(number, slot, { isFirst: true });
 }
 
@@ -341,7 +351,7 @@ async function copy(number: number, from: number, thread: bigint) {
       tellHoles(number, memory);
       return kernel.exports.page_begin_copy(number);
     });
-    programs.set(number, { module, memory, image, tasks: new Set(), libraries: new Map(those) });
+    programs.set(number, { module, memory, image, main: slot, tasks: new Set(), libraries: new Map(those) });
     start(number, slot, { thread });
   } catch (error) {
     programs.delete(number);
@@ -756,7 +766,7 @@ async function begins(message: ToKeeper & { say: "begin" }) {
     deeper: () => {},
     // Asked with the lock held, by a key that was typed or a program that ended: answered after.
     spawn: (number) => queueMicrotask(() => void begin(number).catch(note)),
-    request: (number) => queueMicrotask(() => kernel.exports.page_requested(number)),
+    request: (number) => queueMicrotask(() => requested(number)),
     outside: (way) => queueMicrotask(() => network?.stirred(way)),
     secret: () => {},
     copy: () => {},

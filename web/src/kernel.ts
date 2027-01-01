@@ -288,7 +288,8 @@ export class Kernel {
 
 /**
  * The program in a memory, for the worker that is to run it. The first puts the image in the memory, and those of other
- * tasks find it there. `room' is how deep this worker can go: see room.ts.
+ * tasks find it there. `deep' is how deep this worker can go: see room.ts; `isMain' says whether the task it has now is
+ * the program's main thread.
  */
 export function guestOf(
   module: WebAssembly.Module,
@@ -297,10 +298,11 @@ export function guestOf(
   isFirst: boolean,
   deeper: Function,
   deep: number,
+  isMain: WebAssembly.Global,
   thread: bigint,
 ): Guest {
   const room = new WebAssembly.Global({ value: "i32", mutable: true }, deep);
-  const shared = { memory, room, deeper: deeper as WebAssembly.ImportValue, reach: images.reach };
+  const shared = { memory, room, main: isMain, deeper: deeper as WebAssembly.ImportValue, reach: images.reach };
   const instance = new WebAssembly.Instance(module, { okbc: { ...shared, started: isFirst ? 0 : 1 }, kal: images.given() as Record<string, WebAssembly.ImportValue> });
   // A call that is carried on needs so much in any worker, or it would be handed on again.
   const least = instance.exports["okbc.least"] as WebAssembly.Global | undefined;

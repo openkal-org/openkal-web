@@ -24,8 +24,9 @@ export const kThere = 1, kNotThere = 2;
 /** To a worker of tasks: what it has of its own, and then a task at a time. */
 export type ToTask =
   | { say: "kernel"; kernel: KernelShare; worker: number; stack: number; stackSize: number }
-  | { say: "run"; program: ProgramShare; slot: number; thread: bigint; isFirst: boolean }
-  | { say: "carry on"; program: ProgramShare; slot: number; level: number }
+  /** `isFirst': of the first over its memory; `isMain': the program's main thread, which that of a copy is as well. */
+  | { say: "run"; program: ProgramShare; slot: number; isMain: boolean; thread: bigint; isFirst: boolean }
+  | { say: "carry on"; program: ProgramShare; slot: number; isMain: boolean; level: number }
   /** To clear parts of a program's memory, once nothing runs in it. */
   | { say: "clear"; memoryNumber: number; parts: [begin: number, end: number][] };
 
