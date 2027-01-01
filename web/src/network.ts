@@ -2,7 +2,7 @@
 import { Carrier, kDatagram, kStream, kWindow, type Address, type Ways } from "./carrier.ts";
 import type { Kernel } from "./kernel.ts";
 
-/** `page::Way::State' in src/page.cppm. */
+/** `okal::control::Way::State'. */
 const kOpening = 1, kOpened = 2, kLetters = 3, kOver = 4;
 const kSome = 65536;
 const kAddress = 32;

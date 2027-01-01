@@ -10,7 +10,7 @@ The whole consists of three parts:
 
 | part | what | where |
 |---|---|---|
-| kernel | the functions, and all that programs share | C++ modules, `src/`: `files/`, `process/`, `stream/`, `host/` for what it asks of where it runs, and beside them what those share; its C names in `modules/names`; as one module in `apps/kernel` |
+| kernel | the functions, and all that programs share | [okal](https://github.com/openkal-org/okal), a kernel in C++ that is the same in a page as in a machine of its own. In `src/` is what it asks of a page, and what the page asks of it, as one module |
 | runner | workers, memories, the keyboard and the screen, storage and network of the browser | TypeScript, `web/src`: what a page uses, and in `workers/` what runs in its workers |
 | carrier | the page's files, and sockets for a page that is given one ([what it says](spec/carrier.md)) | a C++ library for an app or a server, `modules/carrier`; a program over it, `apps/serve` |
 
@@ -108,7 +108,7 @@ every call, and is a queue in front of everything.
 Directories and names are in memory. The bytes of a file are in parts of 64 KiB, which are in memory, in the store, or
 in both.
 
-The store is [one file](spec/volume.md) that one worker reads and writes, because the engines give a file to one worker
+The store is [one file](https://github.com/openkal-org/okal/blob/main/docs/spec/volume.md) that one worker reads and writes, because the engines give a file to one worker
 alone. It is the simplest form that has the property the whole depends on: it is always the volume of one moment.
 
 - **Changes go to new places.** Parts are written where nothing is, then a batch that names them, with a flush between.
@@ -153,8 +153,7 @@ function answers that it is not supported.
 
 ## 7. How it is held to openkal
 
-- The kernel is ordinary C++. Linked natively, with a host of threads and a file, it is an implementation of openkal
-  that openkal's conformance suite runs on.
+- The kernel has tests of its own, in okal, where openkal's conformance suite runs on it within one program of Linux.
 - The suite, built as an image, translated by okbc and run in a page, is the same suite over the whole.
 - The store is written to a medium that records every write. The volume is read again from the state after each of them,
   with what was not flushed present, absent, present in part, and torn; and work goes on over a volume that is cut off

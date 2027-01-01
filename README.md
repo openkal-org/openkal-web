@@ -11,7 +11,7 @@ const program = await machine.run({ module: "/bin/luban", arguments: ["luban"], 
 await program.ended;
 ```
 
-- **One kernel for all programs.** A C++ module of 230 KB in memory all workers share. A call of a program is a call from
+- **One kernel for all programs**: [okal](https://github.com/openkal-org/okal), 240 KB in memory all workers share. A call of a program is a call from
   one WebAssembly module to another, and takes 13 ns.
 - **No special engine.** Shared memory and workers are enough: no stack switching, nothing of one browser alone.
 - **Images are started as they are.** okbc, a program of the page like any other, translates an aarch64 image or an okb as
@@ -31,9 +31,9 @@ that itself (`navigator.storage.persist()`). Safari is supported from 17.4 on; F
 ## Building and testing
 
 ```
-cd apps/kernel && mcpp build --target wasm32-emscripten --profile release     # kernel.wasm
+mcpp build --target wasm32-emscripten --profile release                       # kernel.wasm
 cd apps/serve && mcpp build --profile release                                 # the server and carrier
-mcpp test; cd modules/carrier && mcpp test                                    # the kernel (Linux) and the carrier
+cd modules/carrier && mcpp test                                               # the carrier
 KERNEL=… GUEST=… SERVE=… node --test web/tests/machine.test.ts                # the whole, with Node
 ```
 
@@ -42,7 +42,7 @@ KERNEL=… GUEST=… SERVE=… node --test web/tests/machine.test.ts            
 - [Design](docs/design.md) ([中文](docs/design.zh.md))
 - [What a carrier says](docs/spec/carrier.md)
 - [What an app says that has the page](docs/spec/host.md)
-- [How a volume is kept](docs/spec/volume.md)
+- [How a volume is kept](https://github.com/openkal-org/okal/blob/main/docs/spec/volume.md) (okal)
 
 ## Examples
 

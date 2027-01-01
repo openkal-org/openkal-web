@@ -26,6 +26,12 @@ after(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
+test("the kernel has every function it asks its port for", () => {
+  // The linker leaves what nobody defines to the page, as it has to for what the page does give.
+  const lacks = WebAssembly.Module.imports(kernel).filter(({ module, name }) => module === "env" && name.startsWith("_Z"));
+  assert.deepEqual(lacks, []);
+});
+
 for (const [name, body] of Object.entries(cases))
   test(name, { timeout: 20_000 }, async () => {
     const machines: Machine[] = [];

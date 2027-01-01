@@ -1,15 +1,9 @@
-// The host in a page: functions its worker gives this module as it is instantiated.
+// What okal asks of a page: functions its worker gives this module as it is instantiated.
 //
 // An address of a program is passed as the 32 bits it has here; one with more is refused before.
-module;
-#if defined(__wasm__)
 #include <stdint.h>
-#endif
-
-module openkal.web;
 import std;
-import :host;
-import :types;
+import okal;
 
 #if defined(__wasm__)
 
@@ -58,7 +52,7 @@ page_store_write(double at, const void* from, uint32_t size);
 [[clang::import_module("host"), clang::import_name("store_flush")]] int page_store_flush();
 }
 
-using okweb::Size;
+using okal::Size;
 
 constexpr Size kMemory = Size{1} << 32;
 
@@ -68,27 +62,27 @@ bool within(Size address, Size size) {
 
 }  // namespace
 
-namespace okweb {
+namespace okal {
 
-bool host::read(void* to, Size from, Size size) {
+bool port::read(void* to, Size from, Size size) {
     return within(from, size) &&
            page_read(to, static_cast<uint32_t>(from), static_cast<uint32_t>(size));
 }
-bool host::write(Size to, const void* from, Size size) {
+bool port::write(Size to, const void* from, Size size) {
     return within(to, size) &&
            page_write(static_cast<uint32_t>(to), from, static_cast<uint32_t>(size));
 }
-bool host::clear(Size to, Size size) {
+bool port::clear(Size to, Size size) {
     return within(to, size) && page_clear(static_cast<uint32_t>(to), static_cast<uint32_t>(size));
 }
-bool host::load(Size address, std::uint32_t& value) {
+bool port::load(Size address, std::uint32_t& value) {
     return within(address, sizeof value) && page_load(static_cast<uint32_t>(address), &value);
 }
-bool host::reach(Size end) {
+bool port::reach(Size end) {
     return end <= kMemory && page_reach(static_cast<double>(end));
 }
 
-Size host::monotonic() {
+Size port::monotonic() {
     // The workers' clocks were set apart by microseconds: what one has read, no other is behind.
     static std::atomic<Size> latest{0};
     const Size now = static_cast<Size>(page_monotonic());
@@ -98,67 +92,78 @@ Size host::monotonic() {
             return now;
     return seen;
 }
-Size host::wall() {
+Size port::wall() {
     return static_cast<Size>(page_wall());
 }
-Size host::granularity() {
+Size port::granularity() {
     return static_cast<Size>(page_granularity());
 }
-void host::random(void* to, Size size) {
+void port::random(void* to, Size size) {
     page_random(to, static_cast<uint32_t>(size));
 }
-unsigned host::parallelism() {
+unsigned port::parallelism() {
     return page_parallelism();
 }
 // A page is not told how many of its processors are cores.
-unsigned host::cores() {
+unsigned port::cores() {
     return 0;
 }
 
-Word host::enter(Size address, Word first, Word second, Size stack) {
+void port::wait(std::uint32_t& word, std::uint32_t expected, Size nanoseconds) {
+    const auto limit = nanoseconds > static_cast<Size>(std::numeric_limits<std::int64_t>::max())
+                           ? std::int64_t{-1}
+                           : static_cast<std::int64_t>(nanoseconds);
+    __builtin_wasm_memory_atomic_wait32(reinterpret_cast<int*>(&word), static_cast<int>(expected),
+                                        limit);
+}
+void port::wake(std::uint32_t& word, unsigned count) {
+    __builtin_wasm_memory_atomic_notify(reinterpret_cast<int*>(&word), count);
+}
+
+Word port::enter(Size address, Word first, Word second, Size stack) {
     return page_enter(static_cast<uint32_t>(address), first, second, static_cast<uint32_t>(stack));
 }
-void host::resume(Size call) {
+void port::resume(Size call) {
     page_resume(static_cast<uint32_t>(call));
 }
-void host::deeper(unsigned slot, unsigned level) {
+void port::deeper(unsigned slot, unsigned level) {
     page_helper(slot, level);
 }
-void host::leave() {
+void port::leave() {
     page_leave();
 }
-void host::start(unsigned slot) {
+void port::start(unsigned slot) {
     page_start(slot);
 }
-void host::output() {
+void port::output() {
     page_written();
 }
-void host::outside(unsigned passage) {
+void port::outside(unsigned passage) {
     page_outside(passage);
 }
-void host::secret(unsigned number) {
+void port::secret(unsigned number) {
     page_secret(number);
 }
-void host::spawn(unsigned process) {
+void port::spawn(unsigned process) {
     page_spawn(process);
 }
-void host::copy(unsigned process) {
+void port::copy(unsigned process) {
     page_copy(process);
 }
-void host::request(unsigned process) {
+void port::request(unsigned process) {
     page_request(process);
 }
-void host::count(unsigned process, Size address) {
+void port::count(unsigned process, Size address) {
     page_count(process, static_cast<uint32_t>(address));
 }
-void host::ended(unsigned process, int status, int terminated) {
+void port::ended(unsigned process, int status, int terminated) {
     page_ended(process, status, terminated);
 }
 
 namespace {
 
 // A file the store's worker has open.
-class Kept final : public host::Medium {
+class Kept final : public port::Medium {
 public:
     Size size() override {
         return static_cast<Size>(page_store_size());
@@ -181,11 +186,11 @@ public:
 
 }  // namespace
 
-host::Medium& host::medium() {
+port::Medium& port::medium() {
     static Kept kept;
     return kept;
 }
 
-}  // namespace okweb
+}  // namespace okal
 
 #endif

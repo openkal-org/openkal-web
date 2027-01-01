@@ -70,6 +70,9 @@ function fuses(): boolean {
   return f(1 + e, 1 - e, -1) === -e * e;
 }
 
+/** The kernel has each function by the name `program_kal_…'. */
+const ofKernel = (kernel: WebAssembly.Exports, name: string) => kernel[`program_${name}`] as Function | undefined;
+
 /**
  * The functions a module is given: the kernel's own, called with nothing between, and for a name the
  * kernel does not have one that refuses. A module that cannot do without such a name is refused, unless
@@ -85,8 +88,8 @@ export function namesFor(
   const missing: string[] = [];
   for (const { module: from, name } of WebAssembly.Module.imports(module)) {
     if (from !== "kal") continue;
-    const own = kernel[name];
-    if (typeof own === "function") {
+    const own = ofKernel(kernel, name);
+    if (own) {
       names[name] = own;
       continue;
     }
@@ -103,7 +106,7 @@ export function namesFor(
 export function clearLacking(image: Image, kernel: WebAssembly.Exports, memory: WebAssembly.Memory) {
   const view = new DataView(memory.buffer);
   for (const { name, at } of image.weak)
-    if (typeof kernel[name] !== "function") for (const word of at) view.setBigUint64(word, 0n, true);
+    if (!ofKernel(kernel, name)) for (const word of at) view.setBigUint64(word, 0n, true);
 }
 
 const kNotSupported = 7n;

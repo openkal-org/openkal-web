@@ -7,7 +7,8 @@ names=$(mktemp -d)
 trap 'rm -rf "$names"' EXIT
 node -e '
   const kernel = new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));
-  for (const { name } of WebAssembly.Module.exports(kernel)) if (name.startsWith("kal_")) console.log(`X(${name})`);
+  for (const { name } of WebAssembly.Module.exports(kernel))
+    if (name.startsWith("program_kal_")) console.log(`X(${name.slice("program_".length)})`);
 ' "$2" > "$names/names.h"
 for name in guest random; do
   "$1" --target=wasm32 -O2 -nostdlib -matomics -mbulk-memory -fno-builtin "-I$names" "$here/$name.c" -o "$3/$name.wasm" \

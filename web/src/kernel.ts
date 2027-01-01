@@ -1,5 +1,5 @@
 // The kernel as one worker has it: an instance of its own over the memory all of them share, and the
-// host it asks (src/host/host.cppm).
+// port it asks (src/port.cpp).
 
 export interface KernelShare {
   module: WebAssembly.Module;
