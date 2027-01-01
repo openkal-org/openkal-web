@@ -13,6 +13,9 @@ struct Address {
 // Of digits, as in `192.0.2.1' and `2001:db8::1'.
 std::optional<Address> address_of(std::string_view text, std::uint16_t port = 0);
 std::string text_of(const Address& address);
+// Whether it is an address of the Internet, which is the same to everybody: none of a local
+// network, of one machine, of several at once, nor one that has such an address in it.
+bool is_public(const Address& address);
 
 namespace wire {
 

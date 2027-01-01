@@ -24,7 +24,8 @@ const echoing = await echoes();
 const directory = await mkdtemp(join(tmpdir(), "openkal-web-"));
 const emptyModule = () => new WebAssembly.Module(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
 const images = async () => new Uint8Array(await readFile(new URL("images.tgz", import.meta.url)));
-const outside = { network: served.network, ...echoing.ports, volumes: `${directory}/`, alone: false, images };
+const tls = async () => WebAssembly.compile(await readFile(process.env.TLS!));
+const outside = { network: served.network, ...echoing.ports, volumes: `${directory}/`, alone: false, images, tls };
 after(async () => {
   served.close();
   echoing.close();
@@ -110,6 +111,20 @@ test("a machine has what the ones before it had, though the engine was not asked
     assert.ok(taken > 1920 * kMiB * 0.7, `${taken / kMiB} of 1920 MiB where ${rest} were left, ${before}`);
     range.taken = range.garbage = 0;
   }
+});
+
+test("a program waits for the memory of one that is over, however long that takes to be cleared", async () => {
+  const memories = new Memories(128 * kMiB, 2 ** 29, () => {}, () => {}, new Range(2 ** 33));
+  await memories.kernels(2 ** 26);
+  const first = await memories.make(kUnit, 2 ** 32, kLarge), others = [];
+  for (;;) {
+    const other = await memories.make(kUnit, 2 ** 32, kLarge).catch((error) => assert.ok(error instanceof NoMemory));
+    if (!other) break;
+    others.push(other);
+  }
+  memories.ending(first);
+  setTimeout(() => assert.ok(memories.keep(first, 0)), 1500);
+  assert.equal(await memories.make(kUnit, 2 ** 32, kLarge), first);
 });
 
 test("what the page has as garbage is asked back where there is little", async () => {
@@ -262,7 +277,7 @@ test("a connection asked for as the carrier goes is refused", { timeout: 20_000 
     page_way_finished: notes("finished"), page_way_end: notes("over"),
   };
   const gone = Promise.withResolvers<void>();
-  const network = new Network({ exports } as unknown as Kernel, "ws://127.0.0.1:1/", () => {}, gone.resolve);
+  const network = new Network({ exports, bytes: () => new Uint8Array(32) } as unknown as Kernel, { carrier: "ws://127.0.0.1:1/", there: () => {}, gone: gone.resolve });
   await gone.promise;
   network.stirred(7);
   assert.deepEqual(said, ["network 1", "network 0", "opened 7 3", "finished 7", "over 7"]);

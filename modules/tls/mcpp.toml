@@ -1,0 +1,37 @@
+[package]
+namespace   = "mcpplibs"
+name        = "openkal-web-tls"
+version     = "0.1.0"
+description = "The server's side of TLS for a page of openkal-web that is its programs' network, with an authority of its own, as one WebAssembly module"
+license     = "Apache-2.0"
+authors     = ["mcpplibs"]
+repo        = "https://github.com/openkal-org/openkal-web"
+mcpp        = ">=2026.11.27.1"
+
+# It is a package of its own because it is no part of the kernel: it is a module that a worker instantiates
+# where programs connect, and it has nothing of the kernel's.
+[dependencies]
+# Mbed TLS with a configuration of the server's side alone (patches/: it adds the configuration and has it read).
+compat.mbedtls = { version = "3.6.8", patches = ["patches/mbedtls-3.6.8-config.patch"] }
+
+[build]
+sources = ["src/*.cpp"]
+
+[targets.tls]
+kind = "bin"
+main = "src/tls.cpp"
+
+# A page downloads it, and its ciphers are most of what it computes: at "s" AES-GCM is a quarter slower
+# for 7 KB of 73 saved (compressed), and at 3 it is no faster.
+[profile.release]
+opt = 2
+
+# The module is instantiated by the page's own code (web/src/tls.ts), not by Emscripten's.
+[target.'cfg(os = "emscripten")'.build]
+dialect_cxxflags = ["-fno-exceptions", "-fno-rtti"]
+ldflags = [
+  "-sALLOW_MEMORY_GROWTH", "-sINITIAL_MEMORY=1mb", "-sMAXIMUM_MEMORY=256mb", "-sSTACK_SIZE=131072",
+  "-sABORTING_MALLOC=0", "-sMALLOC=emmalloc", "-sFILESYSTEM=0", "--no-entry", "-Wl,--fatal-warnings",
+  "-sSTANDALONE_WASM",  # what is imported and exported keeps its name
+  "-sERROR_ON_UNDEFINED_SYMBOLS=0",  # host.random and host.now are the page's
+]

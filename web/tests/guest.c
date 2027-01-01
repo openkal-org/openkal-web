@@ -406,6 +406,40 @@ static Word program(Word a, Word b) {
         number(error); say(" "); number(came); say(" "); number(wrong); say("\n");
         return 0;
     }
+    if (same(what, "variable")) {  /* what one of its variables holds */
+        static char name[64], text[256];
+        Word size = CALL5(kal_env_var, P(name), CALL3(kal_env_arg, 2, P(name), 64), P(text), 256, 0);
+        CALL3(kal_stream_write, CALL0(kal_stdout), P(text), size);
+        return 0;
+    }
+    if (same(what, "fetches")) {  /* a file of a site, as any program does: it asks for the name, connects and reads */
+        static char host[64]; Size at = 0; host[CALL3(kal_env_arg, 2, P(host), 63)] = 0;
+        static unsigned char asked[512] = { 7, 7, 1, 0, 0, 1 }, said[512];
+        Size end = 12;
+        for (Size from = 0; ; at = from = at + 1) {
+            while (host[at] && host[at] != '.') ++at;
+            asked[end++] = (unsigned char)(at - from);
+            while (from < at) asked[end++] = (unsigned char)host[from++];
+            if (!host[at]) break;
+        }
+        end += 2, asked[end++] = 1, ++end, asked[end++] = 1;
+        struct endpoint server = { { 198, 18, 0, 1 }, 4, 53 }, from; Word letters, conn = 0;
+        if (CALL2(kal_datagram_open, 0, P(&letters))) return 1;
+        CALL5(kal_datagram_send_to, letters, P(asked), end, P(&server), 0);
+        Word size = CALL5(kal_datagram_recv_from, letters, P(said), 512, P(&from), 0);
+        number(said[3] & 15); say(" "); number(said[7]); say(" ");
+        if (!said[7]) { say("no address\n"); return 2; }
+        struct endpoint there = { { said[size - 4], said[size - 3], said[size - 2], said[size - 1] }, 4, 80 };
+        number(there.address[0]); say("."); number(there.address[1]); say("\n");
+        Word place[5] = { 40, 0, 0, 0, P(&there) };
+        Word error = CALL3(kal_conn_open, 0, P(place), P(&conn));
+        if (error) { number(error); say("\n"); return 3; }
+        Word stream = CALL2(kal_stream_of, 4, conn); static char text[4096];
+        const char* const parts[] = { "GET /letters.txt HTTP/1.0\r\nHost: ", host, "\r\nX-Of: guest\r\n\r\n" };
+        for (int part = 0; part < 3; ++part) CALL3(kal_stream_write, stream, P(parts[part]), length(parts[part]));
+        for (Word n; (n = CALL3(kal_stream_read, stream, P(text), 4096)) > 0;) CALL3(kal_stream_write, CALL0(kal_stdout), P(text), n);
+        return 0;
+    }
     if (same(what, "large") || same(what, "large-again")) {  /* pieces of a file, written and read in another order */
         static char text[4]; int writes = what[5] == 0, mib = 0, wrong = 0; Word directory = 0, file = 0, size;
         CALL5(kal_fs_preopen, 1, P(&directory), P(text), 4, P(&size));

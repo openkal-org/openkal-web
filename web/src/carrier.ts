@@ -17,6 +17,19 @@ export interface Ways {
   letter(way: number, bytes: Uint8Array, from: Address): void;
 }
 
+/** Whoever reaches what is outside for the page: somebody at the other end of a WebSocket, or the page itself. */
+export interface Exit {
+  /** A connection to an address, or an endpoint for datagrams at one. `Ways.opened' answers the first. */
+  open(way: number, kind: number, to: Address): void;
+  bytes(way: number, bytes: Uint8Array): void;
+  /** The program took so many bytes of what came. */
+  room(way: number, bytes: number): void;
+  /** It sends nothing more; and the way is over, with what is under way for it. */
+  finish(way: number): void;
+  close(way: number): void;
+  letter(way: number, bytes: Uint8Array, to: Address): void;
+}
+
 export const kOpen = 1, kBytes = 2, kFinish = 3, kClose = 4, kRoom = 5, kLetter = 6, kHello = 7;
 export const kStream = 0, kDatagram = 1;
 /** Bytes that may be on their way before the other side says that it took some. */
@@ -60,23 +73,39 @@ export function readAddress(from: Uint8Array): { address: Address; rest: Uint8Ar
   return { address: { bytes, port }, rest: from.subarray(3 + size) };
 }
 
-export class Carrier {
+/** Milliseconds. */
+const kPatience = 10_000;
+
+export class Carrier implements Exit {
   #socket: WebSocket;
   #waiting: Uint8Array<ArrayBuffer>[] | undefined = [];
+  #late: ReturnType<typeof setTimeout>;
 
-  /** `there' is told the name servers of the system it runs on; `lost', once, that it is gone or never came. */
+  /**
+   * `there' is told the name servers of the system it runs on; `lost', once, that it is gone or never came. One that has not
+   * greeted by `kPatience' does not come: a browser may wait for minutes, and WebKit without end for a port it does not use.
+   */
   constructor(url: string, ways: Ways, there: (servers: string[]) => void, lost: () => void) {
+    this.#late = setTimeout(() => {
+      this.end();
+      lost();
+    }, kPatience);
     this.#socket = new WebSocket(url, "openkal-carrier");
     this.#socket.binaryType = "arraybuffer";
     this.#socket.onopen = () => {
       for (const message of this.#waiting ?? []) this.#socket.send(message);
       this.#waiting = undefined;
     };
-    this.#socket.onclose = lost;
+    this.#socket.onclose = () => {
+      clearTimeout(this.#late);
+      lost();
+    };
     this.#socket.onmessage = (event: MessageEvent) => {
       const { op, way, rest } = readFrame(new Uint8Array(event.data));
       switch (op) {
-        case kHello: return there(JSON.parse(new TextDecoder().decode(rest)).nameservers);
+        case kHello:
+          clearTimeout(this.#late);
+          return there(JSON.parse(new TextDecoder().decode(rest)).nameservers);
         case kOpen: return ways.opened(way, rest[0], readAddress(rest.subarray(1)).address);
         case kBytes: return ways.came(way, rest);
         case kRoom: return ways.room(way, readNumber32(rest));
@@ -87,6 +116,13 @@ export class Carrier {
         }
       }
     };
+  }
+
+  /** It is not needed any more, and says nothing more. */
+  end() {
+    clearTimeout(this.#late);
+    this.#socket.onopen = this.#socket.onmessage = this.#socket.onclose = null;
+    this.#socket.close();
   }
 
   #send(bytes: Uint8Array<ArrayBuffer>) {

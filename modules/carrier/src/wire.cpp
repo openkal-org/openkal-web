@@ -85,6 +85,46 @@ std::string text_of(const Address& address) {
     return text;
 }
 
+namespace {
+
+// The first `length' bits of an address, for a part of the net.
+struct Net {
+    std::array<std::uint8_t, 4> bytes;
+    int length;
+    bool has(std::span<const std::uint8_t> address) const {
+        for (int bit = 0; bit < length; ++bit)
+            if (((address[bit / 8] ^ bytes[bit / 8]) >> (7 - bit % 8)) & 1)
+                return false;
+        return true;
+    }
+};
+// What the registries keep for a purpose (RFC 6890): nobody's on the Internet.
+constexpr Net kNotOfFour[] = {
+    {{0, 0, 0, 0}, 8},      {{10, 0, 0, 0}, 8},     {{100, 64, 0, 0}, 10}, {{127, 0, 0, 0}, 8},
+    {{169, 254, 0, 0}, 16}, {{172, 16, 0, 0}, 12},  {{192, 0, 0, 0}, 24},  {{192, 0, 2, 0}, 24},
+    {{192, 88, 99, 0}, 24}, {{192, 168, 0, 0}, 16}, {{198, 18, 0, 0}, 15}, {{198, 51, 100, 0}, 24},
+    {{203, 0, 113, 0}, 24}, {{224, 0, 0, 0}, 3},
+};
+// Of six only what is given out, and of that not what has an address of four in it or is for
+// documents.
+constexpr Net kOfSix{{0x20, 0, 0, 0}, 3};
+constexpr Net kNotOfSix[] = {
+    {{0x20, 0x01, 0x00, 0x00}, 23},
+    {{0x20, 0x01, 0x0d, 0xb8}, 32},
+    {{0x20, 0x02, 0x00, 0x00}, 16},
+    {{0x3f, 0xff, 0x00, 0x00}, 20},
+};
+
+}  // namespace
+
+bool is_public(const Address& address) {
+    const std::span<const std::uint8_t> bytes(address.bytes.data(), address.length);
+    const auto is_of = [&](const Net& net) { return net.has(bytes); };
+    if (address.length == 4)
+        return std::ranges::none_of(kNotOfFour, is_of);
+    return kOfSix.has(bytes) && std::ranges::none_of(kNotOfSix, is_of);
+}
+
 namespace wire {
 
 std::string number(std::uint32_t value) {

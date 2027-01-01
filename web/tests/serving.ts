@@ -1,6 +1,7 @@
 // The server of openkal-web on this machine (apps/serve; SERVE is its file), and what a page reaches by it.
 import { spawn } from "node:child_process";
 import dgram from "node:dgram";
+import { createServer } from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 
@@ -42,16 +43,26 @@ export async function serving(...given: string[]): Promise<Serving> {
 export const thisMachine = "192.0.2.1";
 export const withNetwork = ["--network", "all", "--loopback-as", thisMachine];
 
-/** What the cases of the network speak to: it says everything back, by a connection and by datagrams. */
+/**
+ * What the cases of the network speak to: it says everything back, by a connection and by datagrams; and a site, which lets
+ * every page read all but `/closed.txt' and says which host and which field `x-of' it was asked with.
+ */
 export async function echoes() {
   const says = net.createServer({ allowHalfOpen: true }, (socket) => void socket.on("error", () => {}).pipe(socket));
   await new Promise<void>((listening) => says.listen(0, "127.0.0.1", listening));
   const letters = dgram.createSocket("udp4");
   letters.on("message", (bytes, from) => letters.send(bytes, from.port, from.address));
   await new Promise<void>((bound) => letters.bind(0, "127.0.0.1", bound));
+  const site = createServer((request, answer) => {
+    const open = request.url === "/closed.txt" ? {} : { "access-control-allow-origin": "*", "access-control-allow-headers": "x-of" };
+    if (request.method === "OPTIONS") return void answer.writeHead(204, open).end();
+    answer.writeHead(200, { "content-type": "text/plain", ...open }).end(`${request.url} for ${request.headers["x-of"]}\n`);
+  });
+  await new Promise<void>((listening) => site.listen(0, "127.0.0.1", listening));
   return {
-    ports: { says: (says.address() as AddressInfo).port, letters: letters.address().port },
+    ports: { says: (says.address() as AddressInfo).port, letters: letters.address().port, site: (site.address() as AddressInfo).port },
     close() {
+      site.close();
       says.close();
       letters.close();
     },

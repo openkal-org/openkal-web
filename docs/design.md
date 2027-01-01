@@ -196,6 +196,14 @@ Connections between programs, and those to the page's own loopback, are kernel o
 outside goes to the carrier as a *way*. The kernel keeps a way's bytes in a ring and tells the keeper when there is
 something to carry. The keeper has the WebSocket.
 
+- **The page may be the network itself.** A page has no sockets, but it may read what other sites let it read, and
+  package managers, `git` and `curl` want little more. So whoever asks for a name is given an address by the page, the
+  connection to it ends there, and the requests in it are made by `fetch` ([what programs find](spec/network.md)).
+  Programs are as they are: they speak TLS to an authority that the page made for itself, and the browser checks who the
+  other side is. That costs an end of TLS in the page, 73 KB, and a gibibyte comes through it in about 10 s (Node, one core of a desktop).
+- **What a site does not let a page read, a carrier brings.** It may come or go as programs run, and has the
+  connections from then on.
+
 Secrets are asked of whoever embeds the page (`secrets`: `get`, `put`, `remove`), a task at a time that waits for its
 answer, up to 10 s. An app hands the system's keychain on. The kernel keeps no secret and overwrites what passed through
 it. A page by itself has no store that others cannot read; without one `kal_secret_open` says that there is none.
@@ -212,6 +220,7 @@ it. A page by itself has no store that others cannot read; without one `kal_secr
 | `openkal.debug` | a page cannot read the code that runs in it |
 | of `openkal.exec`, memory at an address that the program names, and a file's bytes as code | code is translated where the program goes to it, from memory that the page gives; without okbc there is none of it |
 | listening outside the page | a carrier opens no port |
+| without a carrier, connections to other ports than 80 and 443, and what a site does not let a page read | a page has `fetch`, and no sockets |
 | flushes that outlast the loss of power | a page cannot know it |
 | two programs that write one mapped file | memories cannot be mapped into each other; the second is refused |
 | an end, in WebKit, of a module of okbc's first translation that computes and calls nothing | it does not look for the word that stops it: the program is over for all others, and its worker computes on with its memory. Such modules are made anew where okbc is there |

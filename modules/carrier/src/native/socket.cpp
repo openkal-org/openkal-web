@@ -242,6 +242,10 @@ std::vector<Address> name_servers() {
     return all;
 }
 
+bool reaches_internet(const Address& address) {
+    return is_public(address) && !is_own(address);
+}
+
 bool is_own(const Address& given) {
     Address address = given;
     // An address of four bytes is written in sixteen as well.

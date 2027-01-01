@@ -8,16 +8,19 @@ type Expect = (held: boolean, what: string) => void;
 /** `guest' is the file of guest.c's program; cases that start it by name have it at /bin/guest. */
 type Case = (machine: Machine, guest: Uint8Array<ArrayBuffer>, expect: Expect, outside: Outside,
              another: (options?: Partial<MachineOptions>) => Machine) => Promise<void>;
-/** A carrier, and the ports behind it that say everything back (serving.ts). */
+/** A carrier, and the ports behind it that say everything back; and that of a site (serving.ts). */
 export interface Outside {
   network: string;
   says: number;
   letters: number;
+  site: number;
   /** What names of volumes begin with; and whether whoever has one has it alone. */
   volumes: string;
   alone: boolean;
   /** images.tgz. */
   images: () => Promise<Uint8Array<ArrayBuffer>>;
+  /** The page's end of TLS (modules/tls). */
+  tls: () => Promise<WebAssembly.Module>;
 }
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -293,6 +296,66 @@ export const cases: Record<string, Case> = {
   "a connection nobody takes outside is refused as such": async (machine, guest, expect) => {
     const end = await run(machine, guest, "outside", { variables: { PORT: "1" } });
     expect(end.output === "9 0 0\n", JSON.stringify(end));
+  },
+
+  "where nobody carries, the page is its programs' network": async (_machine, guest, expect, { site }, another) => {
+    const machine = another({ network: undefined, page: { instead: { "http://a.site.example/": `http://127.0.0.1:${site}/` } } });
+    const fetches = (host: string) => run(machine, guest, "fetches", { arguments: ["guest", "fetches", host] });
+    const end = await fetches("a.site.example");
+    expect(end.status === 0, `status ${end.status}: ${end.failure} ${end.output}`);
+    const [found, head = "", body] = end.output.split(/\n(HTTP[^]*?)\r\n\r\n/);
+    expect(found === "0 1 198.18", `its name has an address of the page's: ${found}`);
+    expect(/^HTTP\/1\.1 200 OK\r\n/.test(head) && /content-type: text\/plain/.test(head), head);
+    expect(body === "/letters.txt for guest\n", `${JSON.stringify(body)}`);
+    // A name without a dot is nobody's.
+    const nobody = await fetches("site");
+    expect(nobody.status === 2 && nobody.output === "3 0 no address\n", JSON.stringify(nobody));
+  },
+
+  "a page that may not read a site says so, and how it could": async (_machine, guest, expect, { site }, another) => {
+    const machine = another({ network: undefined, page: {
+      instead: { "http://closed.example/letters.txt": `http://127.0.0.1:${site}/closed.txt` }, advice: "Ask somebody to carry.",
+    } });
+    const end = await run(machine, guest, "fetches", { arguments: ["guest", "fetches", "closed.example"] });
+    // Only a browser keeps a page from it.
+    const isKept = "document" in globalThis;
+    expect(end.status === 0 && end.output.includes(isKept ? " 502 " : " 200 "), end.output);
+    if (isKept)
+      for (const said of ["http://closed.example/letters.txt", "x-of", "Ask somebody to carry."])
+        expect(end.output.includes(said), `it says ${said}: ${end.output}`);
+  },
+
+  "programs trust the page beside whom they trust": async (_machine, guest, expect, { tls }, another) => {
+    const machine = another({ network: undefined, page: { tls: await tls() } }), all = "/run/openkal-web/certificates.pem";
+    await machine.putFile("/etc/ssl/cert.pem", "those of the system");
+    await machine.putFile("/home/own.pem", "one's own\n");
+    const variable = (name: string, variables?: Record<string, string>) =>
+      run(machine, guest, "variable", { arguments: ["guest", "variable", name], variables });
+    const isCertificate = /^-----BEGIN CERTIFICATE-----\n[^-]+-----END CERTIFICATE-----\n$/;
+    for (const [before, variables] of [["those of the system\n"], ["one's own\n", { SSL_CERT_FILE: "/home/own.pem" }]] as const) {
+      const end = await variable("SSL_CERT_FILE", variables);
+      expect(end.output === all, `it is named to a program: ${JSON.stringify(end)}`);
+      const held = text(await machine.readFile(all));
+      expect(held.startsWith(before) && isCertificate.test(held.slice(before.length)), held);
+    }
+    expect((await variable("GIT_SSL_CAINFO")).output === all, "git reads it as well");
+    const own = await variable("GIT_SSL_CAINFO", { GIT_SSL_CAINFO: "/home/own.pem" });
+    expect(own.output === "/home/own.pem", `what a person set for a program stays: ${own.output}`);
+  },
+
+  "the network is another one from a moment on": async (_machine, guest, expect, { site, says, network }, another) => {
+    const machine = another({ network: undefined, page: { instead: { "http://a.site.example/": `http://127.0.0.1:${site}/` } } });
+    const fetches = async () => (await run(machine, guest, "fetches", { arguments: ["guest", "fetches", "a.site.example"] })).output;
+    const goesOut = async () => (await run(machine, guest, "outside", { variables: { PORT: `${says}` } })).output.startsWith("0 ");
+    expect((await fetches()).includes("for guest"), "the page is its programs' network");
+    expect(!await goesOut(), "nobody carries to another machine");
+    await machine.changeNetwork(network);
+    expect(await goesOut(), "now somebody does");
+    const refused = await machine.changeNetwork(`ws://127.0.0.1:${says}/`).then(() => "", String);
+    expect(refused.includes("nobody carries"), refused);
+    expect(await goesOut(), "and where another is not there, still does");
+    await machine.changeNetwork();
+    expect((await fetches()).includes("for guest") && !await goesOut(), "the page is it again");
   },
 
   "a datagram goes out of the page, and one comes back": async (machine, guest, expect, { letters }) => {

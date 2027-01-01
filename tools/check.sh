@@ -19,16 +19,20 @@ if wants carrier; then (cd modules/carrier && mcpp test); fi
 if wants node || wants webkit || wants firefox || wants chromium || wants ipad; then
   mcpp build --target wasm32-emscripten --profile release
   (cd apps/serve && mcpp build --profile release)
+  (cd modules/tls && mcpp build --target wasm32-emscripten --profile release)
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   export KERNEL=$here/target/wasm32-emscripten/release/bin/kernel.wasm
+  export TLS=$here/modules/tls/target/wasm32-emscripten/release/bin/tls.wasm
   export GUEST=$work/guest.wasm RANDOM_GUEST=$work/random.wasm
   SERVE=$(find "$here"/apps/serve/target/*/release/bin -name 'openkal-web-serve*' -type f | head -1)
   ESBUILD=$(command -v esbuild)
   export SERVE ESBUILD
   bash web/tests/build-guest.sh "$(em-config LLVM_ROOT)/clang" "$KERNEL" "$work"
 fi
-if wants node; then node --test web/tests/machine.test.ts; fi
+if wants node; then
+  for of in names page-network http tls machine; do node --test "web/tests/$of.test.ts"; done
+fi
 if wants webkit; then
   # The package's script knows the variant that needs no screen, and where the frameworks lie on macOS.
   version=$(sed -n 's/^playwright-webkit = "\(.*\)"$/\1/p' xlings.toml)

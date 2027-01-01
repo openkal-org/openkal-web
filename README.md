@@ -19,8 +19,8 @@ await program.ended;
   the code that it writes as it runs, where it goes to it.
 - **Files outlast the page**, in one file that is whole wherever its writing is cut off. They can be given a name as they
   are, and be gone back to: `takeSnapshot("before")`, and later `new Machine({ …, from: "before" })`.
-- **The network by a carrier.** Programs reach each other by themselves, and what is outside through a carrier at the
-  other end of a WebSocket, which carries the bytes. Without one nothing leaves the page.
+- **The network by the page, or by a carrier.** Programs reach each other by themselves. What is outside the page reads for
+  them where sites let it (HTTP and HTTPS, `page: {…}`); a carrier at the other end of a WebSocket carries everything else.
 
 It is being built. Nothing is released, and what is described here changes without notice.
 
@@ -37,12 +37,12 @@ itself (`navigator.storage.persist()`). Safari is supported from 17.4 on; Firefo
 mcpp build --target wasm32-emscripten --profile release                       # kernel.wasm
 cd apps/serve && mcpp build --profile release                                 # the server and carrier
 cd modules/carrier && mcpp test                                               # the carrier
-KERNEL=… GUEST=… SERVE=… node --test web/tests/machine.test.ts                # the whole, with Node
+tools/check.sh types node                                                     # the whole, with Node
 ```
 
 ## Documents and examples
 
 - [Design](docs/design.md) ([中文](docs/design.zh.md))
-- [What a carrier says](docs/spec/carrier.md)
+- [The page as its programs' network](docs/spec/network.md), and [what a carrier says](docs/spec/carrier.md)
 - [What an app says that has the page](docs/spec/host.md)
 - Examples: [a page with a terminal](examples/terminal), [a page as an app](examples/app)

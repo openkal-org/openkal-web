@@ -38,6 +38,8 @@ export const kPassing: Kind = { part: 0, enough: 0, ofMuch: 0 };
 
 /** For so many ms what others had may be on its way back to the engine. */
 const kPatience = 1000;
+/** And so many where a program is over whose memory is there again for certain, once it was cleared. */
+const kClearing = 10_000;
 /** And so many where nothing runs yet: a page that is loaded again, or begins another machine, waits for what the one before had. */
 const kFirst = 10_000;
 
@@ -138,6 +140,8 @@ export class Memories {
   #kernel = 0;
   /** Of those whose program is over, until the next one may have them or the engine has them back. */
   #returning = 0;
+  /** Of those, what was neither kept nor dropped yet. */
+  #clearing = 0;
   readonly #returned = new FinalizationRegistry<number>((units) => void (this.#returning -= units));
   /** Of programs that ended, as they were when they were made; and how much the engine holds of each by now. */
   readonly #spare: WebAssembly.Memory[] = [];
@@ -255,7 +259,7 @@ export class Memories {
       const isReturning = this.#returning || (this.#total !== undefined && this.#reserved + given <= this.#limit);
       const waited = Date.now() - begun;
       if (!isAsked && this.#isShared) isAsked = true, this.#collect();
-      if (waited <= (isReturning ? kPatience : kMoment)) continue;
+      if (waited <= (this.#clearing ? kClearing : isReturning ? kPatience : kMoment)) continue;
       // The largest there is, then: made anew, or left by another.
       for (let units = given; units > least; ) {
         units = Math.max(least, units - Math.ceil(given / 8));
@@ -335,6 +339,7 @@ export class Memories {
   /** Its program is over, and it will be kept or dropped. */
   ending(memory: WebAssembly.Memory) {
     this.#returning += this.#most.get(memory)!;
+    this.#clearing += this.#most.get(memory)!;
   }
 
   /**
@@ -378,6 +383,7 @@ export class Memories {
     this.#held.set(memory, held);
     this.#spare.push(memory);
     this.#returning -= this.#most.get(memory)!;
+    this.#clearing -= this.#most.get(memory)!;
     this.#kept.resolve();
     this.#kept = Promise.withResolvers<void>();
     return true;
@@ -387,6 +393,7 @@ export class Memories {
   drop(memory: WebAssembly.Memory) {
     const units = this.#most.get(memory)!;
     this.#reserved -= units;
+    this.#clearing -= units;
     this.#returned.register(memory, units);
     this.#dropped(memory);
   }
