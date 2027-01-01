@@ -44,36 +44,50 @@ const kFirst = 10_000;
 /** From where to where a memory was written to. */
 export type Part = [begin: number, end: number];
 
-function reserve(initial: number, most: number): WebAssembly.Memory | undefined {
-  try {
-    return new WebAssembly.Memory({ initial, maximum: most, shared: true });
-  } catch {
-    return undefined;
-  }
+/**
+ * What an engine gives. WebKit collects the garbage of a page where it refuses a memory, and only there: a memory that nobody
+ * has any more is its own for as long as buffers alone are refused.
+ */
+export interface Engine {
+  /** One that may grow to `most'. */
+  memory(initial: number, most: number): WebAssembly.Memory | undefined;
+  /**
+   * Addresses that nothing lies at. An engine in which memories share a range takes them from there as it does a memory's, and
+   * has them back as soon as they are let go.
+   */
+  hold(units: number): Held | undefined;
+}
+export interface Held {
+  letGo(): void;
 }
 
-/**
- * Addresses that nothing lies at. An engine in which memories share a range takes them from there as it does a memory's,
- * and it has them back as soon as they are let go, where a memory's are its own until garbage is collected.
- */
-function hold(units: number): ArrayBuffer | undefined {
-  try {
-    return new ArrayBuffer(0, { maxByteLength: units * kUnit });
-  } catch {
-    return undefined;
-  }
-}
-const letGo = (held: ArrayBuffer) => void held.transferToFixedLength(0);
+const kEngine: Engine = {
+  memory(initial, most) {
+    try {
+      return new WebAssembly.Memory({ initial, maximum: most, shared: true });
+    } catch {
+      return undefined;
+    }
+  },
+  hold(units) {
+    try {
+      const held = new ArrayBuffer(0, { maxByteLength: units * kUnit });
+      return { letGo: () => void held.transferToFixedLength(0) };
+    } catch {
+      return undefined;
+    }
+  },
+};
 
 /** So much is enough for every program to have the most: nobody has to share. */
 const kEnough = 16 * kWhole;
 
 /** What is free at this moment for all memories together, to the next 128 MiB; no more than is enough. */
-export function thereIs(): number {
-  const all: ArrayBuffer[] = [];
+function thereIs(engine: Engine): number {
+  const all: Held[] = [];
   let free = 0;
   for (let units = kWhole; units >= kStep && free < kEnough; ) {
-    const one = hold(units);
+    const one = engine.hold(units);
     if (!one) {
       units /= 2;
       continue;
@@ -81,7 +95,7 @@ export function thereIs(): number {
     all.push(one);
     free += units;
   }
-  all.forEach(letGo);
+  for (const held of all) held.letGo();
   return free;
 }
 
@@ -95,9 +109,10 @@ export class Memories {
   #total: number | undefined;
   /** What was said that they may reserve. */
   readonly #limit: number;
-  /** What the engine has free, where that is known to be shared, and its own part of it. */
-  readonly #free?: () => number;
+  readonly #engine: Engine;
+  /** The engine's own part of what there is, where memories share a range. */
   #engines = 0;
+  #isShared = false;
   readonly #least: number;
   readonly #most = new WeakMap<WebAssembly.Memory, number>();
   readonly #numbers = new WeakMap<WebAssembly.Memory, number>();
@@ -119,30 +134,31 @@ export class Memories {
    * `least' is what a program may grow to at least, in bytes, or it is not begun. `total' is what all may reserve together,
    * where somebody says it; otherwise it is what the engine has free (`thereIs'), if that is not enough for everybody.
    */
-  constructor(least: number, total: number | undefined, dropped: (memory: WebAssembly.Memory) => void, free = thereIs) {
+  constructor(least: number, total: number | undefined, dropped: (memory: WebAssembly.Memory) => void, engine = kEngine) {
     this.#dropped = dropped;
+    this.#engine = engine;
     this.#least = Math.ceil(least / kUnit);
     this.#limit = total === undefined ? Infinity : Math.floor(total / kUnit);
     if (total !== undefined) this.#total = this.#limit;
-    else if (free() < kEnough) this.#free = free, this.#look();
+    else if (thereIs(engine) < kEnough) this.#isShared = true, this.#look();
   }
 
   /** There may be more than before: what a page had before this one comes back late. */
   #look() {
-    if (!this.#free) return;
-    const free = this.#free();
+    if (!this.#isShared) return;
+    const free = thereIs(this.#engine);
     this.#engines = Math.max(this.#engines, Math.min(kEngines, Math.ceil(free / 8)));
     this.#total = Math.max(this.#total ?? 0, this.#reserved + usable(free) - this.#engines);
   }
 
   /** A new one, where that leaves the engine its part: nobody else takes that while it is held here. */
   #reserve(initial: number, units: number): WebAssembly.Memory | undefined {
-    if (!this.#free) return reserve(initial, units);
-    const engines = this.#free() >= units + this.#engines && hold(this.#engines);
-    if (!engines) return undefined;
-    const memory = reserve(initial, units);
-    letGo(engines);
-    return memory;
+    if (!this.#isShared) return this.#engine.memory(initial, units);
+    // Asked for in any case: if it is refused, the engine has back what nobody has any more.
+    const before = this.#engine.hold(this.#engines), memory = this.#engine.memory(initial, units);
+    const engines = before ?? this.#engine.hold(this.#engines);
+    engines?.letGo();
+    return engines && memory;
   }
 
   #made(memory: WebAssembly.Memory, units: number): WebAssembly.Memory {
@@ -162,6 +178,8 @@ export class Memories {
    */
   async kernels(most: number): Promise<WebAssembly.Memory> {
     const wanted = Math.ceil(most / kUnit);
+    // Others that had nearly all of it are over, as a rule: this one is refused, and the engine has theirs back.
+    if (this.#isShared && thereIs(this.#engine) < kWhole) this.#engine.memory(1, 1), this.#look();
     let units = this.#total === undefined ? wanted : Math.min(wanted, kKernels, Math.max(kStep, Math.floor(this.#total / 8)));
     for (const begun = Date.now(); ; await new Promise((resolve) => setTimeout(resolve, 20))) {
       const memory = this.#reserve(units, units);

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Host } from "../src/host.ts";
 import { Machine, type MachineOptions } from "../src/machine.ts";
 import type { Kernel } from "../src/kernel.ts";
-import { kLarge, kUnit, Memories, NoMemory } from "../src/memories.ts";
+import { type Engine, kLarge, kUnit, Memories, NoMemory } from "../src/memories.ts";
 import { Network } from "../src/network.ts";
 import { guestFile } from "./guest.ts";
 import { echoes, serving, withNetwork, type Serving } from "./serving.ts";
@@ -49,23 +49,59 @@ for (const [name, body] of Object.entries(cases))
 
 test("the kernel's memory has its size from the beginning, and each memory a number", async () => {
   // Why it must not grow is said in memories.ts; what happens where it does is seen in one page of eight.
-  const memories = new Memories(2 ** 28, undefined, () => {}, () => Infinity), own = await memories.kernels(2 ** 28);
+  const memories = new Memories(2 ** 28, undefined, () => {}), own = await memories.kernels(2 ** 28);
   assert.equal(own.buffer.byteLength, memories.largest(own));
   const [one, other] = [await memories.make(65536, 2 ** 29, kLarge), await memories.make(65536, 2 ** 29, kLarge)];
   assert.equal(new Set([own, one, other].map((memory) => memories.numberOf(memory))).size, 3);
 });
 
-test("where memories share a range, a part of it is left to the engine", async () => {
-  const kMiB = 2 ** 20, all = 1920 * kMiB;
-  let taken = 0;
-  const memories = new Memories(128 * kMiB, undefined, () => {}, () => (all - taken) / kUnit);
-  taken = (await memories.kernels(2 ** 30)).buffer.byteLength;
-  for (;;) {
+/** An engine whose memories share a range, as WebKit's: what nobody has any more is free once a memory is refused. */
+class Range implements Engine {
+  readonly all: number;
+  taken = 0;
+  garbage = 0;
+  constructor(bytes: number) {
+    this.all = bytes / kUnit;
+  }
+  hold(units: number) {
+    if (this.taken + units > this.all) return undefined;
+    this.taken += units;
+    return { letGo: () => void (this.taken -= units) };
+  }
+  memory(initial: number, most: number) {
+    if (this.taken + most > this.all) this.taken -= this.garbage, this.garbage = 0;
+    if (this.taken + most > this.all) return undefined;
+    this.taken += most;
+    return new WebAssembly.Memory({ initial, maximum: most, shared: true });
+  }
+}
+const kMiB = 2 ** 20;
+/** How much programs take until one is refused. */
+const takenBy = async (memories: Memories) => {
+  for (let taken = 0; ; ) {
     const memory = await memories.make(kUnit, 2 ** 32, kLarge).catch((error) => assert.ok(error instanceof NoMemory));
-    if (!memory) break;
+    if (!memory) return taken;
     taken += memories.largest(memory);
   }
-  assert.ok(taken > all * 0.75 && taken <= all * 0.875, `${taken / kMiB} MiB`);
+};
+
+test("where memories share a range, a part of it is left to the engine", async () => {
+  const range = new Range(1920 * kMiB), memories = new Memories(128 * kMiB, undefined, () => {}, range);
+  const taken = (await memories.kernels(2 ** 30)).buffer.byteLength + await takenBy(memories);
+  assert.ok(taken > 1920 * kMiB * 0.75 && taken <= 1920 * kMiB * 0.875, `${taken / kMiB} MiB`);
+});
+
+test("a machine has what the ones before it had, though the engine was not asked for it yet", async () => {
+  const range = new Range(1920 * kMiB);
+  for (const rest of [0, 64, 300]) {
+    const begun = Date.now(), before = range.taken;
+    range.garbage = range.taken = range.all - rest * 16;
+    const memories = new Memories(128 * kMiB, undefined, () => {}, range);
+    const kernel = await memories.kernels(2 ** 30), taken = kernel.buffer.byteLength + await takenBy(memories);
+    assert.ok(Date.now() - begun < 9000, `${Date.now() - begun} ms`);
+    assert.ok(taken > 1920 * kMiB * 0.7, `${taken / kMiB} of 1920 MiB where ${rest} were left, ${before}`);
+    range.taken = range.garbage = 0;
+  }
 });
 
 test("whoever has the page runs a program in a terminal of its own, and keeps its secrets", { timeout: 20_000 }, async () => {

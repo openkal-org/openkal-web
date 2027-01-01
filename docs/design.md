@@ -70,7 +70,9 @@ every call, and is a queue in front of everything.
   (measured with an older iOS: 14 of 128 MiB, 3 of 512 MiB, none of 2 GiB). How much is free is asked with
   buffers that may grow and hold nothing: they take addresses from the same range, and the engine has them back as soon as
   they are let go (60 of 1 GiB in 0.3 ms), where a memory's are its own until garbage is collected. WebKit gives three
-  memories 4 GiB each, whatever they may grow to, and the others share what is left, which is taken into account. The bytes
+  memories 4 GiB each, whatever they may grow to, and the others share what is left, which is taken into account. It collects
+  the garbage of a page where it refuses a memory, and not where it refuses a buffer, so a memory is asked for though the
+  buffers find nothing free (in a simulated iPad nothing was free for 10 s, and 4 GiB were as soon as a memory had been asked for). The bytes
   of every `ArrayBuffer` lie in that range as well, and WebKit ends the page's process where it finds no room for what the
   network brings (seen in a simulated iPad, in two of eight runs while the range was filled to measure it): an eighth, 256
   MiB at most, is held for the engine whenever a memory is made. Where there is less than 64 GiB the kernel has an
