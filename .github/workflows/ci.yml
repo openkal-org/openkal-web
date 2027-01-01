@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  XLINGS_NON_INTERACTIVE: '1'
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each engine once: WebKit where it is the system's own, for on Linux its build takes a release's libraries.
+          - { name: linux, os: ubuntu-24.04, what: format types kernel carrier node firefox chromium }
+          # The carrier is made for the systems whose apps have a page. The kernel's own tests are run on Linux.
+          - { name: macos, os: macos-15, what: carrier node webkit ipad }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install xlings
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
+          echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
+
+      - name: Install the build tools (xlings.toml)
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if xlings install -y; then break; fi
+            [ "$attempt" = 5 ] && { echo "::error::the tools of xlings.toml could not be installed"; exit 1; }
+            sleep 60
+          done
+          mcpp --version
+
+      - name: Check
+        run: tools/check.sh ${{ matrix.what }}

@@ -1,0 +1,4 @@
+{
+  "extends": "../../web/tsconfig.json",
+  "include": ["main.ts", "prompt.ts", "styles.d.ts"]
+}

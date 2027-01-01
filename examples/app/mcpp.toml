@@ -1,0 +1,38 @@
+# An app for iPhone and iPad: a page of openkal-web in a web view, and its server and carrier in the app.
+[package]
+namespace   = "mcpplibs"
+name        = "openkal-web-app"
+version     = "0.1.0"
+description = "A page of openkal-web as an app: its files and its network come from the app itself"
+license     = "Apache-2.0"
+authors     = ["mcpplibs"]
+repo        = "https://github.com/openkal-org/openkal-web"
+
+[build-dependencies.mcpp]
+plugins = { version = "0.31.0", features = ["dist-apple"], host-module = true }
+
+[dependencies]
+mcpplibs.openkal-web-carrier = { path = "../../modules/carrier" }
+
+# An app carries its own C++ library, of the release whose headers it was made with.
+[target.'cfg(os = "ios")'.dependencies]
+llvm.libcxx               = "22.1.8.1"
+llvm.compiler-rt-builtins = "22.1.8.5"
+
+[build]
+ios_deployment_target = "16.4"   # the first with fixed-width SIMD, which okbc's modules use
+sources = ["src/**/*.cpp", "src/**/*.mm"]
+ldflags = ["-framework", "UIKit", "-framework", "WebKit", "-framework", "Foundation"]
+
+[targets.openkal-web-app]
+kind = "bin"
+main = "src/main.mm"
+
+# The page, as examples/terminal/page.ts writes it.
+[runtime]
+deploy = [ { from = "page/**", to = "page" } ]
+
+[target.aarch64-ios-sim]
+runner = ["simctl-run"]
+[target.aarch64-ios-sim.xlings.workspace]
+"xim:apple-simulator-tools" = "0.3.0"

@@ -11,37 +11,40 @@ const program = await machine.run({ module: "/bin/luban", arguments: ["luban"], 
 await program.ended;
 ```
 
-- **One kernel for all programs.** A C++ module of 230 KB in memory all workers share. A call of a program is a
-  call from one WebAssembly module to another, and takes 13 ns.
+- **One kernel for all programs.** A C++ module of 230 KB in memory all workers share. A call of a program is a call from
+  one WebAssembly module to another, and takes 13 ns.
 - **No special engine.** Shared memory and workers are enough: no stack switching, nothing of one browser alone.
-- **Images are started as they are.** An aarch64 image or an okb is translated by okbc as it is first started; okbc runs
-  in the page like any other program. The module is kept, by the image's digest.
-- **Files outlast the page.** They are kept in one file that is whole wherever its writing is cut off, and are read
-  as they are asked for.
-- **The network by a carrier.** A page has no sockets. Programs reach each other by themselves, and what is outside
-  through a carrier at the other end of a WebSocket, which carries the bytes. Without one nothing leaves the page.
+- **Images are started as they are.** okbc, a program of the page like any other, translates an aarch64 image or an okb as
+  it is first started; the module is kept by the image's digest.
+- **Files outlast the page**, in one file that is whole wherever its writing is cut off, and are read as they are asked for.
+- **The network by a carrier.** Programs reach each other by themselves, and what is outside through a carrier at the
+  other end of a WebSocket, which carries the bytes. Without one nothing leaves the page.
 
 It is being built. Nothing is released, and what is described here changes without notice.
 
-[Design](docs/design.md) ([中文](docs/design.zh.md)) | [What a carrier says](docs/spec/carrier.md) |
-[What an app says that has the page](docs/spec/host.md) | [How a volume is kept](docs/spec/volume.md) |
-[A page with a terminal](examples/terminal) | [A page as an app](examples/app)
-
 ## What a page needs
 
-It is isolated (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`), because
-its workers share memory. A page that is not is refused at once. A page that wants its files kept when storage is
-short asks for that itself (`navigator.storage.persist()`).
+It is isolated (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`), because its
+workers share memory; one that is not is refused at once. One that wants its files kept when storage is short asks for
+that itself (`navigator.storage.persist()`). Safari is supported from 17.4 on; Firefox and Chromium as they are now.
 
 ## Building and testing
 
 ```
 cd apps/kernel && mcpp build --target wasm32-emscripten --profile release     # kernel.wasm
 cd apps/serve && mcpp build --profile release                                 # the server and carrier
-mcpp test; cd modules/carrier && mcpp test                                    # the parts, on this machine
+mcpp test; cd modules/carrier && mcpp test                                    # the kernel (Linux) and the carrier
 KERNEL=… GUEST=… SERVE=… node --test web/tests/machine.test.ts                # the whole, with Node
 ```
 
-## License
+## Documents
 
-Apache-2.0.
+- [Design](docs/design.md) ([中文](docs/design.zh.md))
+- [What a carrier says](docs/spec/carrier.md)
+- [What an app says that has the page](docs/spec/host.md)
+- [How a volume is kept](docs/spec/volume.md)
+
+## Examples
+
+- [A page with a terminal](examples/terminal)
+- [A page as an app](examples/app)
