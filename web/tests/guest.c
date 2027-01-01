@@ -8,7 +8,7 @@ typedef unsigned int Size;
 KAL(kal_stdin); KAL(kal_stdout); KAL(kal_stream_write); KAL(kal_stream_read); KAL(kal_exit);
 KAL(kal_env_arg); KAL(kal_env_arg_count); KAL(kal_fs_preopen); KAL(kal_fs_open); KAL(kal_stream_of);
 KAL(kal_close); KAL(kal_task_start); KAL(kal_task_join); KAL(kal_task_wait); KAL(kal_task_wake);
-KAL(kal_alloc); KAL(kal_abort); KAL(kal_time_sleep); KAL(kal_terminal_props); KAL(kal_time_monotonic);
+KAL(kal_alloc); KAL(kal_memory_info); KAL(kal_abort); KAL(kal_time_sleep); KAL(kal_terminal_props); KAL(kal_time_monotonic);
 KAL(kal_process_spawn); KAL(kal_process_wait); KAL(kal_process_pipe); KAL(kal_process_terminate);
 KAL(kal_process_stop_requested); KAL(kal_process_end_as_requested); KAL(kal_process_job_terminate);
 KAL(kal_process_job_limit); KAL(kal_fs_open_dir); KAL(kal_fs_info); KAL(kal_env_image);
@@ -318,6 +318,12 @@ static Word program(Word a, Word b) {
         int pieces = 0;
         while (CALL2(kal_alloc, 16 << 20, 16)) ++pieces;
         number(pieces * 16); say("\n");
+        return 0;
+    }
+    if (same(what, "share")) {    /* how much there is for all programs, and what none has, in MiB */
+        struct { Size size, present; Word total, available; } all = { .size = 24 };
+        number(CALL1(kal_memory_info, P(&all))); say(" "); number(all.present); say(" ");
+        number(all.total >> 20); say(" "); number(all.available >> 20); say("\n");
         return 0;
     }
     if (same(what, "copy")) {     /* what the copy says, how it ends, and what is left here as it was */

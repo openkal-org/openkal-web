@@ -94,7 +94,9 @@ every call, and is a queue in front of everything.
   as a copy has the least there may be, for it begins another in a moment. What an ended
   program had comes back to the engine when that collects garbage, which may be too late: its memory is cleared and kept for
   the next one. With 1.5 GiB for all, of which nothing ever came back, a shell compiled, linked, translated and ran three
-  programs one after another.
+  programs one after another. Where they share,
+  `kal_memory_info` says what all programs may have together and what of it none has, by which a program that begins others
+  sees how many at a time; elsewhere it says the same of the program's own memory.
 - **The least depends on the C library.** The allocator of openkal-musl before 0.33 takes its first range at a multiple of
   256 MiB, so a program needs 384 MiB, and 2 GiB are four programs. An allocator that aligns its ranges to 64 KiB, and asks
   for 64 MiB at first instead of 1 GiB (`MIMALLOC_ARENA_RESERVE`), needs 96 (`MachineOptions.least`). With both, in a

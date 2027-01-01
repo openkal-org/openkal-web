@@ -473,6 +473,8 @@ export const cases: Record<string, Case> = {
     // As WebKit had on a phone. The kernel takes an eighth, and each program what the smallest has, or a quarter of what is left.
     const machine = another({ reserve: 2 ** 30, memory: 2 ** 28 });
     expect(await machine.opened() === 96 * 2 ** 20, "files have three quarters of the kernel's part");
+    const told = (await run(machine, guest, "share")).output;
+    expect(told === "0 3 896 512\n", `what there is for all, and is left beside one that asks, is ${told}`);
     const end = await run(machine, guest, "memory");
     expect(Number(end.output) >= 336 && Number(end.output) < 384, `the first has ${end.output}`);
     const both = await Promise.all([run(machine, guest, "memory"), run(machine, guest, "memory")]);

@@ -60,6 +60,15 @@ bool within(Size address, Size size) {
     return address < kMemory && size <= kMemory - address;
 }
 
+// What the page has for the memories of all programs, and what of it none has; 0 where each has as
+// much as it asks for.
+std::atomic<Size> g_shared, g_left;
+
+extern "C" [[gnu::used]] void page_shared(double all, double left) {
+    g_left = static_cast<Size>(left);
+    g_shared = static_cast<Size>(all);
+}
+
 }  // namespace
 
 namespace okal {
@@ -93,8 +102,9 @@ bool port::protect(unsigned, Size, Size, Rights) {
 bool port::map(unsigned, Size, Size, std::shared_ptr<Paged>, Size) {
     return false;
 }
-bool port::memory(Size&, Size&) {
-    return false;
+bool port::memory(Size& all, Size& free) {
+    all = g_shared.load(), free = g_left.load();
+    return all != 0;
 }
 // The kernel's memory has its size from the beginning. A part of it is kept for what is under way
 // when the rest is used up: `operator new' gives that back first, and here it is taken again.

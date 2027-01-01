@@ -219,6 +219,7 @@ function heard(worker: TaskWorker, message: FromTask) {
         worker.ends = true;
         memories.drop(memory);
       }
+      tellShared();
       rests(worker);
     }
   }
@@ -234,7 +235,7 @@ function left(worker: TaskWorker) {
 function gone(worker: TaskWorker, failure?: string) {
   const program = programs.get(worker.program);
   if (program && failure) program.failure ??= failure;
-  if (worker.clears) memories.drop(worker.clears);
+  if (worker.clears) memories.drop(worker.clears), tellShared();
   const { slot, program: number } = worker;
   if (slot) kernel.exports.page_retire(slot);
   left(worker);
@@ -326,8 +327,15 @@ async function place(number: number, module: WebAssembly.Module, most: number, i
   start(number, slot, { isFirst: true });
 }
 
+/** What there is for all programs, where they share it: by that one of them sees how many it may begin at a time. */
+function tellShared() {
+  const { all, left } = memories.shared ?? { all: 0, left: 0 };
+  kernel.exports.page_shared(all, left);
+}
+
 /** What `begin' says the first task's slot is; the memory is given up where there is none. */
 function begunIn(memory: WebAssembly.Memory, begin: () => number): number {
+  tellShared();
   try {
     const slot = begin();
     if (slot) return slot;
@@ -335,6 +343,7 @@ function begunIn(memory: WebAssembly.Memory, begin: () => number): number {
   } catch (error) {
     memories.ending(memory);
     memories.drop(memory);
+    tellShared();
     throw error;
   }
 }
