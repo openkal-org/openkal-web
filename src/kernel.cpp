@@ -172,7 +172,10 @@ extern "C" {
 }
 
 [[gnu::used]] unsigned page_new_program() {
-    return control::new_program();
+    const unsigned program = control::new_program();
+    constexpr std::string_view kName = "web";
+    control::system(program, {kName.data(), kName.size()});
+    return program;
 }
 [[gnu::used]] void page_argument(unsigned program, const char* value, std::size_t size) {
     control::argument(program, {value, size});

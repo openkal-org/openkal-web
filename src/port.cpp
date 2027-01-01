@@ -78,8 +78,41 @@ bool port::clear(Size to, Size size) {
 bool port::load(Size address, std::uint32_t& value) {
     return within(address, sizeof value) && page_load(static_cast<uint32_t>(address), &value);
 }
-bool port::reach(Size end) {
+// A program has one memory, which grows as far as it is used; the kernel clears what it gives out
+// again, and nothing tells one page of it from another.
+bool port::provide(unsigned, Size begin, Size size) {
+    const Size end = begin + size;
     return end <= kMemory && page_reach(static_cast<double>(end));
+}
+bool port::withdraw(unsigned, Size, Size) {
+    return false;
+}
+bool port::protect(unsigned, Size, Size, Rights) {
+    return false;
+}
+bool port::map(unsigned, Size, Size, std::shared_ptr<Paged>, Size) {
+    return false;
+}
+bool port::memory(Size&, Size&) {
+    return false;
+}
+// The kernel's memory has its size from the beginning. A part of it is kept for what is under way
+// when the rest is used up: `operator new' gives that back first, and here it is taken again.
+namespace {
+void* g_kept = nullptr;
+void give_kept() {
+    if (!g_kept)
+        __builtin_trap();
+    std::free(std::exchange(g_kept, nullptr));
+}
+}  // namespace
+bool port::is_short() {
+    constexpr std::size_t kKept = std::size_t{1} << 20;
+    if (g_kept)
+        return false;
+    std::set_new_handler(give_kept);
+    g_kept = std::malloc(kKept);
+    return !g_kept;
 }
 
 Size port::monotonic() {
@@ -123,6 +156,9 @@ void port::wake(std::uint32_t& word, unsigned count) {
 Word port::enter(Size address, Word first, Word second, Size stack) {
     return page_enter(static_cast<uint32_t>(address), first, second, static_cast<uint32_t>(stack));
 }
+Size port::beneath(Size arguments) {
+    return arguments;
+}
 void port::resume(Size call) {
     page_resume(static_cast<uint32_t>(call));
 }
@@ -132,8 +168,9 @@ void port::deeper(unsigned slot, unsigned level) {
 void port::leave() {
     page_leave();
 }
-void port::start(unsigned slot) {
+bool port::start(unsigned slot) {
     page_start(slot);
+    return true;
 }
 void port::output() {
     page_written();
