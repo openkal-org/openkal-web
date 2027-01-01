@@ -1,0 +1,114 @@
+// What a module written by okbc says of itself (okbc, docs/spec/module.md).
+
+export interface Image {
+  format: number;
+  base: number;
+  end: number;
+  entry: number;
+  /** The names it asks for. */
+  imports: string[];
+  /** Those it can do without, and the words of the image that hold their addresses. */
+  weak: { name: string; at: number[] }[];
+  /** What the engine must have beyond WebAssembly's core, threads and vectors. */
+  needs: string[];
+}
+
+const kFormat = 1;
+
+export function imageOf(module: WebAssembly.Module): Image {
+  const [section] = WebAssembly.Module.customSections(module, "okbc");
+  if (!section) throw new Error("not a module written by okbc: it has no section `okbc'");
+  const said = JSON.parse(new TextDecoder().decode(section));
+  if (said.format !== kFormat)
+    throw new Error(`a module of format ${said.format}, and this runner knows ${kFormat}`);
+  const image: Image = { weak: [], imports: [], needs: [], ...said };
+  const lacking = image.needs.filter((need) => !engineHas(need));
+  if (lacking.length) throw new Error(`this engine does not have what the module needs: ${lacking.join(", ")}`);
+  return image;
+}
+
+/** Whether it is a module that can be run here. */
+export function isImage(module: WebAssembly.Module): boolean {
+  try {
+    imageOf(module);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the engine has a feature by okbc's word for it. `fused-madd': `f64x2.relaxed_madd' rounds
+ * once, which the instruction leaves open and the image does not.
+ */
+export function engineHas(need: string): boolean {
+  switch (need) {
+    case "fused-madd": return fuses();
+    case "wide-arithmetic": return WebAssembly.validate(kWide);
+    default: return false;
+  }
+}
+
+// (func (param i64 i64) (result i64 i64) local.get 0, local.get 1, i64.mul_wide_u)
+const kWide = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 8, 1, 0x60, 2, 0x7e, 0x7e, 2, 0x7e, 0x7e, 3, 2, 1, 0,
+  10, 10, 1, 8, 0, 0x20, 0, 0x20, 1, 0xfc, 22, 0x0b,
+]);
+
+// (func (export "f") (param f64 f64 f64) (result f64) the first lane of f64x2.relaxed_madd)
+const kFused = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 8, 1, 0x60, 3, 0x7c, 0x7c, 0x7c, 1, 0x7c, 3, 2, 1, 0,
+  7, 5, 1, 1, 0x66, 0, 0, 10, 22, 1, 20, 0,
+  0x20, 0, 0xfd, 20, 0x20, 1, 0xfd, 20, 0x20, 2, 0xfd, 20, 0xfd, 0x87, 0x02, 0xfd, 33, 0, 0x0b,
+]);
+
+function fuses(): boolean {
+  if (!WebAssembly.validate(kFused)) return false;
+  const { f } = new WebAssembly.Instance(new WebAssembly.Module(kFused)).exports as any;
+  // (1 + e)(1 - e) - 1 is -e * e where it is rounded once, and 0 where twice.
+  const e = 2 ** -30;
+  return f(1 + e, 1 - e, -1) === -e * e;
+}
+
+/**
+ * The functions a module is given: the kernel's own, called with nothing between, and for a name the
+ * kernel does not have one that refuses. A module that cannot do without such a name is refused, unless
+ * `lenient` says that the name will not be called or may answer "not supported".
+ */
+export function namesFor(
+  module: WebAssembly.Module,
+  image: Image,
+  kernel: WebAssembly.Exports,
+  lenient: boolean,
+): Record<string, Function> {
+  const names: Record<string, Function> = {};
+  const missing: string[] = [];
+  for (const { module: from, name } of WebAssembly.Module.imports(module)) {
+    if (from !== "kal") continue;
+    const own = kernel[name];
+    if (typeof own === "function") {
+      names[name] = own;
+      continue;
+    }
+    if (!image.weak.some((weak) => weak.name === name)) missing.push(name);
+    const answer = countsBytes.has(name) ? -kNotSupported : givesNumber.has(name) ? 0n : kNotSupported;
+    names[name] = () => answer;
+  }
+  if (missing.length && !lenient)
+    throw new Error(`the program needs what is not provided here: ${missing.join(", ")}`);
+  return names;
+}
+
+/** Tells the image, in the memory it was placed in, which of its weak names it does not have. */
+export function clearLacking(image: Image, kernel: WebAssembly.Exports, memory: WebAssembly.Memory) {
+  const view = new DataView(memory.buffer);
+  for (const { name, at } of image.weak)
+    if (typeof kernel[name] !== "function") for (const word of at) view.setBigUint64(word, 0n, true);
+}
+
+const kNotSupported = 7n;
+
+/** The operations, of the interfaces that are not here, whose result is a count or a negated error. */
+const countsBytes = new Set(["kal_secret_get", "kal_debug_symbolize"]);
+/** And those whose result is an address or a size, and zero where there is none. */
+const givesNumber = new Set(["kal_exec_alloc", "kal_exec_alloc_at", "kal_exec_granularity"]);

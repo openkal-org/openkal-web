@@ -1,0 +1,23 @@
+[package]
+namespace   = "mcpplibs"
+name        = "openkal-web-carrier"
+version     = "0.1.0"
+description = "What a page of openkal-web has at the other end: its files, isolated as it needs them, and connections and datagrams to the network"
+license     = "Apache-2.0"
+authors     = ["mcpplibs"]
+repo        = "https://github.com/openkal-org/openkal-web"
+
+# It is a package of its own because it is no part of the kernel: it is linked into the app or the
+# program that has the page, and is made for that system.
+[build]
+sources = ["src/**/*.cppm", "src/**/*.cpp"]
+
+# Which name servers there are is told by the resolver's library there.
+[target.'cfg(any(os = "macos", os = "ios"))'.build]
+ldflags = ["-lresolv"]
+
+[targets.openkal-web-carrier]
+kind = "lib"
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.7"

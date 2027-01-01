@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>terminal</title>
+<link rel="stylesheet" href="main.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #101014; }
+  #screen { position: fixed; top: env(safe-area-inset-top); left: 8px; right: 8px; }
+  /* The field that takes the keys goes where the cursor is once that rests: a tablet shows its microphone beside it. */
+  #screen .xterm-helper-textarea { transition: left 0s 0.25s, top 0s 0.25s; }
+  /* Under the pointer at once where a menu is asked for, which then has the field's copying and pasting. */
+  #screen.asked .xterm-helper-textarea { transition: none; }
+</style>
+<div id="screen"></div>
+<script type="module" src="main.js"></script>
+</html>

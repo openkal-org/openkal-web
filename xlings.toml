@@ -1,0 +1,11 @@
+# The build tools: `xlings install' in this directory installs them, and CI does the same. The one place that names the releases.
+[dependencies]
+mcpp = "2026.12.29.2"
+node = "26.7.0"
+esbuild = "0.25.12"
+typescript = "7.0.2"
+emsdk = "6.0.9"
+llvm-tools = "22.1.8"
+playwright-webkit = "27.2"
+playwright-firefox = "159.0"
+playwright-chromium-headless-shell = "159.0.8154.6"

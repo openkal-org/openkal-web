@@ -1,0 +1,11 @@
+{
+  "name": "openkal-web-terminal",
+  "private": true,
+  "description": "A page with a terminal, over the programs and files of a directory",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0"
+  }
+}

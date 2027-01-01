@@ -1,0 +1,20 @@
+[package]
+namespace   = "mcpplibs"
+name        = "openkal-web"
+version     = "0.1.0"
+description = "openkal for a web page: programs translated to WebAssembly by okbc run in a page's workers, over files, streams and tasks kept in memory they share"
+license     = "Apache-2.0"
+authors     = ["mcpplibs"]
+repo        = "https://github.com/openkal-org/openkal-web"
+
+[dependencies]
+mcpplibs.openkal = "0.27.7"
+
+[build]
+sources = ["src/**/*.cppm", "src/**/*.cpp"]
+
+[targets.openkal-web]
+kind = "lib"
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.7"

@@ -1,0 +1,19 @@
+[package]
+namespace   = "mcpplibs"
+name        = "openkal-web-serve"
+version     = "0.1.0"
+description = "Serves a page of openkal-web on this machine, isolated as it needs it, and carries to the network for its programs"
+license     = "Apache-2.0"
+authors     = ["mcpplibs"]
+repo        = "https://github.com/openkal-org/openkal-web"
+
+[dependencies]
+mcpplibs.openkal-web-carrier = { path = "../../modules/carrier" }
+mcpplibs.cmdline = "0.8.0"
+
+[build]
+sources = ["src/**/*.cpp"]
+
+[targets.openkal-web-serve]
+kind = "bin"
+main = "src/main.cpp"

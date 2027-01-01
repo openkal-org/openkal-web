@@ -1,0 +1,11 @@
+import std;
+import mcpp;
+import mcpp.dist.apple;
+
+int main() {
+    mcpp::dist::apple::options app;
+    app.target = "openkal-web-app";
+    app.app_name = "openkal-web";
+    app.info_plist = "Info.plist";
+    return mcpp::dist::apple::generate(app) ? 0 : 1;
+}
