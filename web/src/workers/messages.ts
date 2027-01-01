@@ -2,6 +2,7 @@
 import type { Asked } from "../images.ts";
 import type { KernelShare } from "../kernel.ts";
 import type { News } from "../libraries.ts";
+import type { Code } from "../written.ts";
 
 /** A program as the worker of a task has it. A program that ended leaves its memory to a later one, so each has a number. */
 export interface ProgramShare extends News {
@@ -21,9 +22,9 @@ export interface ProgramShare extends News {
 export const kAnswer = { state: 0, file: 4, size: 8, digest: 12, why: 76, room: 1100 } as const;
 export const kThere = 1, kNotThere = 2;
 
-/** To a worker of tasks: what it has of its own, and then a task at a time. */
+/** To a worker of tasks: what it has of its own, whether okbc is there to translate, and then a task at a time. */
 export type ToTask =
-  | { say: "kernel"; kernel: KernelShare; worker: number; stack: number; stackSize: number }
+  | { say: "kernel"; kernel: KernelShare; worker: number; stack: number; stackSize: number; translates: boolean }
   /** `isFirst': of the first over its memory; `isMain': the program's main thread, which that of a copy is as well. */
   | { say: "run"; program: ProgramShare; slot: number; isMain: boolean; thread: bigint; isFirst: boolean }
   | { say: "carry on"; program: ProgramShare; slot: number; isMain: boolean; level: number }
@@ -41,6 +42,8 @@ export type FromTask =
   | { say: "copy"; program: number; from: number; thread: bigint }
   /** A library is opened, or called where this worker does not have it; `answer' is where that is to be said. */
   | { say: "library"; program: number; asked: Asked; answer: number }
+  /** The program goes to code that it wrote, or has none yet where it goes. */
+  | { say: "written"; code?: Code; answer: number }
   | { say: "ended"; program: number; status: number; terminated: number }
   /** Its task is over; `isPlaced': it has an instance of the program's module over the memory. */
   | { say: "left"; slot: number; failure?: string; isPlaced: boolean }

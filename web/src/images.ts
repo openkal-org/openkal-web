@@ -4,6 +4,7 @@
 // every thread of the program knows it, and so does a copy of the program.
 import { namesFor, type Bound, type Image } from "./image.ts";
 import { sweeper } from "./sweep.ts";
+import { CodeMemory, codeOf, isSame, kIsCode, type Code } from "./written.ts";
 
 /** A library that was translated: the same for every program, by the SHA-256 of the image. */
 export interface Library {
@@ -11,6 +12,13 @@ export interface Library {
   module: WebAssembly.Module;
   image: Image;
   names?: Names;
+}
+/** Code that the program wrote, as this thread has it: what it was made of, and as of which changes that was so. */
+interface Translation {
+  image: Image;
+  code: Uint8Array;
+  since: WebAssembly.Global;
+  arrive: Function;
 }
 /** What others may bind to: `name@version' beside the name where it has a version. */
 interface Names {
@@ -28,6 +36,8 @@ export interface Worker {
   digests: Map<string, string>;
   /** Waits until there is a module; says why where there is none. */
   bring(asked: Asked): Library | string;
+  /** The same of code that the program wrote, or the module of none; nothing where nobody translates it. */
+  translate?(code?: Code): Pick<Library, "module" | "image"> | string;
   /** One of openkal's functions. */
   call(name: string, ...given: (number | bigint)[]): bigint;
   /** What the program was started as, and the task that runs here. */
@@ -129,6 +139,9 @@ export class Images {
   readonly #placing = new Set<string>();
   /** The numbers of those this thread has an instance of. */
   readonly #reached = new Set<number>();
+  readonly #code: CodeMemory;
+  /** What was made of the code that this thread went to, by the number of its memory. */
+  readonly #translations = new Map<number, Translation[]>();
   #enter!: (address: number, first: number, second: number, stack: number) => bigint;
 
   constructor(openkal: ReadonlyMap<string, Function>, program: Pick<Library, "module" | "image">, memory: WebAssembly.Memory, lenient: boolean, worker: Worker) {
@@ -136,10 +149,11 @@ export class Images {
     this.#program = { digest: "", ...program };
     this.#lenient = lenient;
     this.#worker = worker;
+    this.#code = new CodeMemory({ memory, call: worker.call, number: () => this.#number(), alone: (does) => this.#alone(does) });
     const offered = this.#offered();
     const starts = (["kal_task_start", "kal_task_start_sized"] as const).filter((name) => openkal.has(name));
     this.names = new Map([
-      ...openkal, ...kLoader.map((name) => [name, offered[name]] as const), ...starts.map((name) => [name, this.#starts(openkal.get(name)!)] as const),
+      ...openkal, ...(worker.translate ? this.#code.names : []), ...kLoader.map((name) => [name, offered[name]] as const), ...starts.map((name) => [name, this.#starts(openkal.get(name)!)] as const),
     ]);
   }
 
@@ -172,6 +186,7 @@ export class Images {
   renewed() {
     for (const number of this.#reached) (this.#shared.images as WebAssembly.Table).set(number, null);
     this.#reached.clear();
+    this.#translations.clear();
   }
 
   /** Makes the instance of a library that this thread calls for the first time (M-26). */
@@ -181,12 +196,36 @@ export class Images {
       const found = library ?? this.#brought({ digest: this.#digestAt(at) });
       return void this.#instance(found, at, number, false);
     }
+    // Code that the program wrote: a module that has no function asks for the one that is called.
+    if (this.#code.numbers().includes(number)) return void this.#instance(this.#translated(), 0, number, false);
     throw new WebAssembly.RuntimeError("a call to where no function is");
   };
+  /** Has the code that the program wrote at an address in place of what this thread has of that memory (M-32). */
+  absent = (address: bigint) => {
+    const changes = this.#code.changes(), there = this.#code.code(Number(address));
+    if (!there) throw new WebAssembly.RuntimeError("a call to where no function is published");
+    const { number, code } = there, all = this.#translations.get(number) ?? [];
+    const holds = ({ image, code: of }: Translation) => isSame(of, codeOf(image.read!, code.bytes, code.at));
+    let made = all.find((each) => each.image.written!.includes(code.address));
+    if (!made || !holds(made)) {
+      const found = this.#translated(code), since = new WebAssembly.Global({ value: "i32", mutable: true }, 0);
+      const arrive = this.#instance(found, 0, number, false, since);
+      const before = made;
+      made = { ...found, since, arrive, code: codeOf(found.image.read!, code.bytes, code.at) };
+      this.#translations.set(number, [...all.filter((each) => each !== before), made]);
+    }
+    made.since.value = changes;
+    (this.#shared.images as WebAssembly.Table).set(number, made.arrive);
+  };
+  #translated(code?: Code): Pick<Library, "module" | "image"> {
+    const made = this.#worker.translate!(code);
+    if (typeof made === "string") throw new WebAssembly.RuntimeError(made);
+    return made;
+  }
 
-  #instance(library: Library, at: number, number: number, isFirst: boolean) {
+  #instance(library: Pick<Library, "module" | "image">, at: number, number: number, isFirst: boolean, since = new WebAssembly.Global({ value: "i32", mutable: true }, 0)) {
     const { exports } = new WebAssembly.Instance(library.module, {
-      okbc: { ...this.#shared, started: isFirst ? 0 : 1, at: BigInt(at) as unknown as WebAssembly.ImportValue },
+      okbc: { ...this.#shared, since, started: isFirst ? 0 : 1, at: BigInt(at) as unknown as WebAssembly.ImportValue },
       kal: { ...this.given(library), oki_close: this.#closes(at) } as Record<string, WebAssembly.ImportValue>,
     });
     const images = this.#shared.images as WebAssembly.Table, room = this.#shared.room as WebAssembly.Global;
@@ -195,11 +234,12 @@ export class Images {
     images.set(number, exports["okbc.arrive"]);
     this.#reached.add(number);
     const there = this.#numbers();
-    for (const gone of this.#reached) if (!there.has(gone)) images.set(gone, null), this.#reached.delete(gone);
+    for (const gone of this.#reached) if (!there.has(gone)) images.set(gone, null), this.#reached.delete(gone), this.#translations.delete(gone);
+    return exports["okbc.arrive"] as Function;
   }
   /** Those of the images that lie in the memory, also of the ones that have left the process and are not taken down yet. */
   #numbers(): Set<number> {
-    const numbers = new Set([...this.#opened()].map(({ at }) => this.#get(at + kNumber)));
+    const numbers = new Set([...this.#opened()].map(({ at }) => this.#get(at + kNumber)).concat(this.#code.numbers()));
     for (let at = this.#get(kLeft); at; at = this.#get(at + kLeftBefore)) numbers.add(this.#get(at + kNumber));
     return numbers;
   }
@@ -298,7 +338,7 @@ export class Images {
     const number = numberOf(part);
     if (!number) return undefined;
     while (numberOf(part - 1) === number) --part;
-    return this.#get(part * kPart + kFlags) & kHasLeft ? undefined : this.#own(part * kPart);
+    return this.#get(part * kPart + kFlags) & (kHasLeft | kIsCode) ? undefined : this.#own(part * kPart);
   }
   #found(handle: number): Found {
     return this.#made().find((each) => each.handle === (handle || this.#program.image.base)) ?? this.#own(handle - kHead);

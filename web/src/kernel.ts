@@ -302,7 +302,7 @@ export function guestOf(
   thread: bigint,
 ): Guest {
   const room = new WebAssembly.Global({ value: "i32", mutable: true }, deep);
-  const shared = { memory, room, main: isMain, deeper: deeper as WebAssembly.ImportValue, reach: images.reach };
+  const shared = { memory, room, main: isMain, deeper: deeper as WebAssembly.ImportValue, reach: images.reach, absent: images.absent };
   const instance = new WebAssembly.Instance(module, { okbc: { ...shared, started: isFirst ? 0 : 1 }, kal: images.given() as Record<string, WebAssembly.ImportValue> });
   // A call that is carried on needs so much in any worker, or it would be handed on again.
   const least = instance.exports["okbc.least"] as WebAssembly.Global | undefined;

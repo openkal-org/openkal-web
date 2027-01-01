@@ -1,7 +1,7 @@
 // What the runner has to do, wherever it runs.
 import { againFile } from "./again.ts";
 import { archive } from "./archive.ts";
-import { askedOf, installed, questions, unpacked } from "./images.ts";
+import { askedOf, coded, installed, questions, unpacked } from "./images.ts";
 import type { End, Machine, MachineOptions, ProgramOptions } from "../src/machine.ts";
 
 type Expect = (held: boolean, what: string) => void;
@@ -540,6 +540,24 @@ export const cases: Record<string, Case> = {
       await machine.run({ module: "/bin/tool" }).then(() => (why = "begun"), (error) => void (why = error.message));
       expect(why === "/bin/tool leads to /opt/bin/tool.okrun: it is no program, or not one that can be started", why);
     }
+  },
+
+  "code that a program writes as it runs is translated where the program goes to it": async (_, guest, expect, outside, another) => {
+    const files = await unpacked(await outside.images());
+    const ran = async (machine: Machine) => {
+      await installed(machine, files);
+      let output = "";
+      const hears = (bytes: Uint8Array) => void (output += text(bytes));
+      const program = await machine.run({ module: "/code/program.wasm", arguments: ["program"], output: hears, errors: hears });
+      return { ...(await program.ended), output };
+    };
+    const machine = another({ translator: "/bin/okbc" });
+    await machine.putFile("/bin/okbc", guest, { executable: true });
+    const end = await ran(machine), sorted = (said: string) => said.split("\n").sort().join("\n"); // a copy of the program says something too
+    expect(end.status === 0 && sorted(end.output) === sorted(coded), JSON.stringify(end));
+    for (const name of [".okbc-1", ".okbc-1.wasm", ".okbc-2"]) expect(await machine.fileSize(`/tmp/${name}`) === undefined, `${name} is gone`);
+    const without = await ran(another());
+    expect(without.status === 5 && without.output === "no memory 0\n", `where nobody translates it: ${JSON.stringify(without)}`);
   },
 
   ...Object.fromEntries(Object.entries(questions).map(([name, all]): [string, Case] => [name, async (_, guest, expect, outside, another) => {

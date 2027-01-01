@@ -15,7 +15,8 @@ await program.ended;
   one WebAssembly module to another, and takes 13 ns.
 - **No special engine.** Shared memory and workers are enough: no stack switching, nothing of one browser alone.
 - **Images are started as they are.** okbc, a program of the page like any other, translates an aarch64 image or an okb as
-  it is first started; the module is kept by the image's digest. So are libraries that a program opens (`dlopen`).
+  it is first started; the module is kept by the image's digest. So are libraries that a program opens (`dlopen`), and
+  the code that it writes as it runs, where it goes to it.
 - **Files outlast the page**, in one file that is whole wherever its writing is cut off. They can be given a name as they
   are, and be gone back to: `takeSnapshot("before")`, and later `new Machine({ …, from: "before" })`.
 - **The network by a carrier.** Programs reach each other by themselves, and what is outside through a carrier at the

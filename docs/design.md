@@ -144,6 +144,26 @@ alike (okbc, [docs/spec/module.md](https://github.com/openkal-org/okbc/blob/main
 Where an initialiser of a library begins a copy of the program, the copy ends as the initialiser returns: what waits for
 it is the page's side, which is not copied.
 
+### Code that a program writes
+
+A program may write code as it runs, into memory of `openkal.exec`, publish it and go there: the entry of a callback
+(libffi), or what a pattern compiles to (PCRE2). A page cannot run such code. It has okbc translate it where the program
+goes to it, and runs that (okbc, docs/spec/module.md, M-30 to M-33).
+
+- **okbc is the one that the page has for images**, a program among its files. It is given the bytes of that memory and
+  the address, and no program pays for this that writes no code.
+- **The memory is the program's own**, in parts that hold nothing else, under a number as a library has one. What is
+  known of it lies before it, for every task and for a copy of the program.
+- **One translation is for all**: the page's worker keeps the modules by where the code lies and is entered and by its
+  bytes, for every task and every program that writes the same. A task has an instance from its first call there on, and
+  one that comes to another place of the same memory asks for what is entered there.
+- **A translation holds for the bytes it was made of.** A program writes new code where old code was. It says so, as a
+  processor asks for it, and each module counts that; the next call compares the bytes, and what is the same still is
+  not made again.
+
+`openkal.exec` keeps writing and running apart: memory is written, then published, then run. Here the memory can be
+written afterwards too, for it is never run.
+
 ## 4. Files
 
 Directories and names are in memory. The bytes of a file are in parts of 64 KiB, which are in memory, in the store, or
@@ -187,7 +207,8 @@ it. A page by itself has no store that others cannot read; without one `kal_secr
 
 | | why |
 |---|---|
-| `openkal.debug`, `openkal.exec` | a page cannot read or make code or change what its memory allows |
+| `openkal.debug` | a page cannot read the code that runs in it |
+| of `openkal.exec`, memory at an address that the program names, and a file's bytes as code | code is translated where the program goes to it, from memory that the page gives; without okbc there is none of it |
 | listening outside the page | a carrier opens no port |
 | flushes that outlast the loss of power | a page cannot know it |
 | two programs that write one mapped file | memories cannot be mapped into each other; the second is refused |

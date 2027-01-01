@@ -1,6 +1,8 @@
 // What openkal-image's examples/images/run.sh asks of a runner, asked of the page: images that are opened, shared, held, walked
 // and ended, each translated by okbc by itself. images.tgz has them: those that examples/images/build.sh of openkal-image
-// 0.10.10 makes for aarch64, linked with `--eh-frame-hdr', and under translated/ what okbc makes of them, by its names.
+// 0.10.10 makes for aarch64, linked with `--eh-frame-hdr', and under translated/ what okbc makes of them, by its names. Under
+// code/ is the program of okbc's tests/e2e/data/written, and what okbc makes of the code that it writes, by where that is entered and the
+// sum of its bytes: guest.c gives it in place of okbc. code.ts makes it, and is asked again where a page gives programs other memory.
 import type { Machine } from "../src/machine.ts";
 
 export type Files = Record<string, Uint8Array<ArrayBuffer>>;
@@ -83,10 +85,15 @@ export const questions: Record<string, Asked[]> = {
   ],
 };
 
+/** What the program of code/ writes of the code that it wrote: as on a processor. */
+export const coded = `sum 28\nhalf 100\nsum 5050\ncalls 35\none 7\nother 8\none 207\nother 208\ngoes on 67\nturns 5000050000\nparts 30
+copy 16\nparent 17\nleft with 33\ndown 2005\nanswers 41\nanswers 141\nanswers 241\nanswers 42\nanswers 142\nanswers 242
+answers 43\nanswers 143\nanswers 243\n`;
+
 /** Where the questions have the files: all under /d, and programs alone with the first version of a library, or with none. */
 export async function installed(machine: Machine, files: Files) {
   const put = (path: string, name: string) => machine.putFile(path, files[name], { executable: true });
-  for (const name of Object.keys(files)) await put(name.startsWith("translated/") ? `/usr/lib/okbc/${name}` : `/d/${name}`, name);
+  for (const name of Object.keys(files)) await put(name.startsWith("translated/") ? `/usr/lib/okbc/${name}` : name.startsWith("code/") ? `/${name}` : `/d/${name}`, name);
   await put("/first/libstore-1.okso", "old/libstore-1.okso");
   for (const name of ["images-next.oke", "opens.oke"]) await put(`/first/${name}`, name);
   await put("/alone/opens.oke", "opens.oke");
