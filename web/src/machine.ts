@@ -125,6 +125,8 @@ export class Machine {
   #outlets = new Map<number, Shown>();
   #ends = new Map<number, PromiseWithResolvers<End>>();
   #asked = 0;
+  /** Not 0 once the keeper, told to leave, has stopped all programs. */
+  readonly #programsStopped = new Int32Array(new SharedArrayBuffer(4));
   #left?: ReturnType<typeof setTimeout>;
   #stopped?: Error;
   #noted: (text: string) => void;
@@ -155,6 +157,7 @@ export class Machine {
     );
     this.#say({
       say: "begin",
+      stopped: this.#programsStopped,
       module: options.kernel,
       kernelMemory: options.memory ?? 1024 * kMiB,
       files: options.files ?? (options.volume === undefined ? undefined : 128 * kMiB),
@@ -170,6 +173,7 @@ export class Machine {
       capacity: options.capacity ?? Infinity,
     });
     if (options.volume) globalThis.document?.addEventListener("visibilitychange", this.#hidden);
+    globalThis.document?.defaultView?.addEventListener("pagehide", this.#gone);
   }
 
   /**
@@ -300,8 +304,18 @@ export class Machine {
     if (this.#left) return;
     const kPatience = 6000;
     this.#left = setTimeout(() => void this.#keeper.end(), kPatience);
+    globalThis.document?.defaultView?.removeEventListener("pagehide", this.#gone);
     this.#say({ say: "leave" });
   }
+
+  // In WebKit a worker that computes goes on after its page is gone, in the process the next page is given, with its memory.
+  // The page's workers are ended as soon as this returns, so the keeper is waited for until it has stopped the programs.
+  #gone = ({ persisted }: PageTransitionEvent) => {
+    if (persisted) return;
+    this.abandon();
+    const kPatience = 100, begun = performance.now();
+    while (!Atomics.load(this.#programsStopped, 0) && performance.now() - begun < kPatience);
+  };
 
   // A page that is not seen may be ended at any moment, without being told.
   #hidden = () => {

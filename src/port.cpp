@@ -153,6 +153,14 @@ void port::wake(std::uint32_t& word, unsigned count) {
     __builtin_wasm_memory_atomic_notify(reinterpret_cast<int*>(&word), count);
 }
 
+// The browser decides who runs, and all workers are alike to it.
+void port::hasten(unsigned) {}
+void port::relax() {}
+unsigned port::claims() {
+    return 1;
+}
+void port::claim(unsigned) {}
+
 Word port::enter(Size address, Word first, Word second, Size stack) {
     return page_enter(static_cast<uint32_t>(address), first, second, static_cast<uint32_t>(stack));
 }

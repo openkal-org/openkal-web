@@ -173,9 +173,28 @@ export const cases: Record<string, Case> = {
     let why = "";
     await begin().catch((error) => void (why = error.message));
     expect(why.includes("not translated") && why.includes(digest), `without it: ${why}`);
-    await machine.putFile(`/home/one/.cache/okbc/translated/${digest}-wasm32-1`, guest);
+    await machine.putFile(`/home/one/.cache/okbc/translated/${digest}-wasm32-2`, guest);
     const end = await (await begin()).ended;
     expect(end.status === 7, `with it: ${JSON.stringify(end)}`);
+  },
+
+  "a translation that came with the system is used after the user's own, and a broken one is as none": async (machine, guest, expect) => {
+    const file = image("installed"), kInstalled = "/usr/lib/okbc/translated", kOwn = "/home/one/.cache/okbc/translated";
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", file)).toHex();
+    await machine.putFile("/bin/image", file, { executable: true });
+    const begin = () => machine.run({ module: "/bin/image", arguments: ["guest", "hello"], variables: { HOME: "/home/one" } })
+      .then(async (program) => (await program.ended).status, (error: Error) => error.message);
+    const is = async (path: string) => await machine.fileSize(path) !== undefined;
+    await machine.putFile(`${kInstalled}/${digest}-wasm32-1`, guest);
+    expect(String(await begin()).includes("not translated"), "one of the first translation cannot be stopped, and is none");
+    await machine.putFile(`${kInstalled}/${digest}-wasm32-10`, "cut off");
+    await machine.putFile(`${kOwn}/${digest}-wasm32-3`, guest.subarray(0, 100));
+    expect(String(await begin()).includes("not translated"), "broken ones are none");
+    expect(await is(`${kInstalled}/${digest}-wasm32-10`), "what came with the system is left as it is");
+    expect(!await is(`${kOwn}/${digest}-wasm32-3`), "the user's own is removed");
+    await machine.putFile(`${kInstalled}/${digest}-wasm32-9`, guest);
+    const status = await begin();
+    expect(status === 7, `${status}`);
   },
 
   "the programs of a unit end together, one that computes on too": async (machine, guest, expect) => {
@@ -360,7 +379,7 @@ export const cases: Record<string, Case> = {
     };
     await machine.putFile("/bin/one", await archive(members), { executable: true });
     await machine.putFile("/bin/tool.okb", await archive(members, true), { executable: true });
-    await machine.putFile(`/cache/${await digest(tool)}-wasm32-1`, guest);
+    await machine.putFile(`/cache/${await digest(tool)}-wasm32-2`, guest);
     const begin = (module: string) => machine.run({ module, arguments: [module, "hello"], variables: { OKBC_CACHE: "/cache" } });
     let why = "";
     await begin("/bin/one").catch((error) => void (why = error.message));
@@ -403,8 +422,8 @@ export const cases: Record<string, Case> = {
     const both = await Promise.all([begin("/bin/image"), begin("/bin/image")]);
     expect(both.join() === "7,7", both.join());
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", image("or so"))).toHex();
-    expect((await machine.readFile(`/cache/${digest}-wasm32-1`)).length === guest.length, "it is kept");
-    expect(await machine.readFile(`/cache/${digest}-wasm32-1.image`).then(() => false, () => true), "nothing else is");
+    expect((await machine.readFile(`/cache/${digest}-wasm32-2`)).length === guest.length, "it is kept");
+    expect(await machine.readFile(`/cache/${digest}-wasm32-2.image`).then(() => false, () => true), "nothing else is");
     await machine.putFile("/bin/other", image("not to be"), { executable: true });
     const why = String(await begin("/bin/other"));
     expect(why.includes("could not be translated: this one is not to be translated"), why);

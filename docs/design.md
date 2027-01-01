@@ -49,15 +49,21 @@ every call, and is a queue in front of everything.
   module and begins it. Compiled modules are kept by the file they came from, as it was and by whatever name, those used last up to
   192 MiB of them: an engine holds two and a half bytes for each byte of a module.
 - What can be started is a module of okbc, an aarch64 image, an okb, which is entered by the image it is started as, and a
-  script. An image needs a module that okbc made of it: the user's own, found by the image's digest in
-  `$OKBC_CACHE` or `<user cache>/okbc/translated`; or one that a signed okb brings, where the page trusts who signed it.
-  Where there is none and the page has okbc among its files, okbc is run to make one, and the start waits for it.
+  script. An image needs a module that okbc made of it: one that a signed okb brings, where the page trusts who signed it;
+  the user's own, in `$OKBC_CACHE` or `<user cache>/okbc/translated`; or one that came with the system, in
+  `/usr/lib/okbc/translated`. It is found by the name okbc gives it (`okbc --key`), the highest number of a translation
+  first, and one that cannot be compiled is as none. Where there is none and the page has okbc among its files, okbc is
+  run to make one, and the start waits for it. The user's own take 1 GiB at most: those used least recently make room.
 - Packages of openkal name their programs by a runner and a
   [launch record](https://github.com/openkal-org/openkal-image/blob/main/docs/names.md) beside the name. No runner is needed
   here, and one is a program of another system: a name whose file is one is started as its record says, with the arguments
   and variables it states.
-- A program that ended leaves its other tasks to leave by their next call. A task that computes on without one is
-  terminated after 300 ms; WebKit does not end it then (6).
+- A program that ended leaves its other tasks to leave by their next call or at the next turn of a loop: the keeper writes
+  the word of its memory at which a module of okbc looks there. They are gone within a few ms, and the memory is the next
+  program's. To end the worker alone does not stop it everywhere: a worker of WebKit's computes on in WebAssembly for as
+  long as the process of the page lives, with its memory and a processor, and after the page is loaded again; Chromium
+  stops it after two seconds. So a page that is left waits until its programs were stopped, for 100 ms at most. A module
+  that does not look is ended with its worker after 300 ms (6).
 - **A call that has no more stack is carried on by another worker.** An engine gives a worker's thread a stack of its own
   size, and WebKit's on Apple's systems is 512 KB: 474 calls of a function with 24 values, where a page has 26,360. A
   module of okbc counts what it uses of the room it is given. Where a call has none left, another worker of the same task
@@ -155,7 +161,7 @@ it. A page by itself has no store that others cannot read; without one `kal_secr
 | listening outside the page | a carrier opens no port |
 | flushes that outlast the loss of power | a page cannot know it |
 | two programs that write one mapped file | memories cannot be mapped into each other; the second is refused |
-| an end of what computes and calls nothing, in WebKit | it looks for the end of a worker where JavaScript runs, and not in WebAssembly: the program is over for all others, and its worker computes on, with its memory, until it calls or the page is closed |
+| an end, in WebKit, of a module of okbc's first translation that computes and calls nothing | it does not look for the word that stops it: the program is over for all others, and its worker computes on with its memory. Such modules are made anew where okbc is there |
 
 A program that links something that is not provided is refused before it begins. With `lenient` it is begun, and the
 function answers that it is not supported.

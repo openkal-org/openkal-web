@@ -72,7 +72,7 @@ export interface Snapshot {
 export type ToKeeper =
   /** All workers are ended as they are, and `left' is said. */
   | { say: "leave" }
-  | { say: "begin"; module: WebAssembly.Module; kernelMemory: number; files?: number; reserve?: number; least: number;
+  | { say: "begin"; stopped: Int32Array; module: WebAssembly.Module; kernelMemory: number; files?: number; reserve?: number; least: number;
       lenient: boolean; trusted: string[]; translator?: string; network?: string; secrets: boolean; volume?: string; from: string; capacity: number }
   | { say: "ask"; id: number; what: "call"; name: string; values: (number | string | Uint8Array)[] }
   | { say: "ask"; id: number; what: "read"; path: string }

@@ -11,7 +11,7 @@ export function guestFile(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
   };
   return entryOf().then((entry) => {
     const said = new TextEncoder().encode(
-      JSON.stringify({ format: 1, base: 65536, end: 1 << 20, entry, imports: [], weak: [] }));
+      JSON.stringify({ format: 1, translation: 2, base: 65536, end: 1 << 20, entry, stop: 124, imports: [], weak: [] }));
     const name = new TextEncoder().encode("okbc");
     const size = said.length + name.length + 1;
     const section = new Uint8Array([0, (size & 0x7f) | 0x80, size >> 7, name.length, ...name, ...said]);

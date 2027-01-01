@@ -243,6 +243,23 @@ extern "C" {
     return static_cast<double>(
         control::read_program_file(program, static_cast<Size>(offset), to, size));
 }
+// What has the next name in a directory: see `entry_after'.
+struct Entry {
+    double kind, size, modified;
+};
+[[gnu::used]] std::size_t page_entry_after(const char* directory, std::size_t directory_size,
+                                           const char* name, std::size_t name_size, char* to,
+                                           std::size_t room, Entry* entry) {
+    control::Entry found{};
+    const std::size_t size =
+        control::entry_after({directory, directory_size}, {name, name_size}, to, room, found);
+    *entry = {static_cast<double>(found.kind), static_cast<double>(found.size),
+              static_cast<double>(found.modified)};
+    return size;
+}
+[[gnu::used]] int page_touch(const char* path, std::size_t size) {
+    return control::touch({path, size});
+}
 [[gnu::used]] std::size_t page_translations(unsigned program, char* to, std::size_t room) {
     return control::translations(program, to, room);
 }

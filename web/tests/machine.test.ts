@@ -10,6 +10,7 @@ import { Machine, type MachineOptions } from "../src/machine.ts";
 import type { Kernel } from "../src/kernel.ts";
 import { type Engine, kLarge, kUnit, Memories, NoMemory } from "../src/memories.ts";
 import { Network } from "../src/network.ts";
+import { Translations } from "../src/translations.ts";
 import { guestFile } from "./guest.ts";
 import { echoes, serving, withNetwork, type Serving } from "./serving.ts";
 import { cases } from "./cases.ts";
@@ -102,6 +103,38 @@ test("a machine has what the ones before it had, though the engine was not asked
     assert.ok(taken > 1920 * kMiB * 0.7, `${taken / kMiB} of 1920 MiB where ${rest} were left, ${before}`);
     range.taken = range.garbage = 0;
   }
+});
+
+test("the translations that were used least recently make room for a new one", async () => {
+  const kGiB = 2 ** 30, kHour = 3_600_000, module = await WebAssembly.compile(guest), own = "/cache";
+  const nameOf = (digit: string) => `${digit.repeat(64)}-wasm32-2`;
+  /** Files of one directory, by their names: how large each is and when it was used, in ms. */
+  const files = new Map([["a", 0.5 * kGiB, 1], ["b", 0.4 * kGiB, 5], ["c", 0.3 * kGiB, 3]].map(
+    ([digit, size, used]) => [nameOf(digit as string), { size: size as number, modified: used as number * kHour }]));
+  files.set("something else", { size: 2 * kGiB, modified: 0 }).set("new", { size: 0.2 * kGiB, modified: 9 * kHour });
+  const bytes = new Uint8Array(4096), told = (path: string) => path.slice(own.length + 1), kAt = 8;
+  const fake = {
+    exports: { page_take: () => kAt, page_give_back: () => {} },
+    bytes: (at: number, size: number) => bytes.subarray(at, at + size),
+    call(name: string, ...values: any[]) {
+      if (name === "page_remove") return files.delete(told(values[0]));
+      if (name === "page_touch") return files.get(told(values[0]))!.modified = Date.now();
+      if (name === "page_rename") return files.set(told(values[1]), files.get(told(values[0]))!), files.delete(told(values[0]));
+      assert.equal(name, "page_entry_after");
+      const next = [...files.keys()].sort().find((each) => each > values[1]);
+      if (values[0] !== own || !next) return 0;
+      const { size, modified } = files.get(next)!, [to, , at] = values.slice(2);
+      bytes.set(new TextEncoder().encode(next), to);
+      new Float64Array(bytes.buffer, at, 3).set([1, size, modified * 1e6]);
+      return next.length;
+    },
+  };
+  const translations = new Translations(fake as unknown as Kernel);
+  translations.keep(own, "d".repeat(64), `${own}/new`, module);
+  assert.deepEqual([...files.keys()].sort(), ["b", "c", "d"].map(nameOf).concat("something else"));
+  assert.equal(await translations.find(own, "b".repeat(64), async () => module), module);
+  assert.ok(Date.now() - files.get(nameOf("b"))!.modified < kHour, "it is marked as used");
+  assert.equal(await translations.find(own, "a".repeat(64), async () => module), undefined);
 });
 
 test("whoever has the page runs a program in a terminal of its own, and keeps its secrets", { timeout: 20_000 }, async () => {

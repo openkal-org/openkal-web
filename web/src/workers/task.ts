@@ -1,6 +1,6 @@
 // A worker that runs tasks of programs, one after another.
 import { maker } from "./agent.ts";
-import { clearLacking, imageOf, namesFor } from "../image.ts";
+import { clearLacking, imageOf, isStopped, namesFor } from "../image.ts";
 import { guestOf, Kernel, kLeft } from "../kernel.ts";
 import type { FromTask, ToTask } from "./messages.ts";
 import { roomHere } from "./room.ts";
@@ -63,15 +63,17 @@ keeper.listen((message: ToTask) => {
   beginStack();
   program = number;
   let failure: string | undefined;
+  const image = imageOf(module);
   try {
-    const image = imageOf(module), isFirst = message.say === "run" && message.isFirst;
+    const isFirst = message.say === "run" && message.isFirst;
     own.guest = guestOf(module, memory, namesFor(module, image, own.openkal, lenient), isFirst,
       own.exports.page_deeper, (room ??= roomHere()), message.say === "run" ? message.thread : 0n);
     if (isFirst) clearLacking(image, own.openkal, memory);
     if (level) own.exports.page_carry_on(slot, level);
     else own.exports.page_run(slot);
   } catch (error) {
-    if (error !== kLeft) failure = told(error);
+    // A program that is over goes no further, and that is no failure of its own.
+    if (error !== kLeft && !isStopped(image, memory)) failure = told(error);
   }
   if (failure !== undefined && own.exports.page_is_broken()) return say({ say: "broken", failure });
   own.guest = undefined;
