@@ -43,7 +43,15 @@ function show({ name, ms, failure }: Outcome) {
 
 async function inPage(address: string) {
   const all = Promise.withResolvers<void>();
-  heard = (outcome) => outcome ? show(outcome) : all.resolve();
+  const met = new Set<string>();
+  let last = "";
+  heard = (outcome) => {
+    if (!outcome) return all.resolve();
+    // A browser loads a page again whose process ended.
+    if (met.has(outcome.name)) return fail(`the page's process ended after "${last}"`);
+    met.add(last = outcome.name);
+    show(outcome);
+  };
   // A group of its own, for it may be a script that starts another.
   const browser = spawn(program, [...given, address], { stdio: ["ignore", "ignore", "pipe"], detached: true });
   let complained = "";
