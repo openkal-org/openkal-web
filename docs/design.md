@@ -53,7 +53,8 @@ every call, and is a queue in front of everything.
   the user's own, in `$OKBC_CACHE` or `<user cache>/okbc/translated`; or one that came with the system, in
   `/usr/lib/okbc/translated`. It is found by the name okbc gives it (`okbc --key`), the highest number of a translation
   first, and one that cannot be compiled is as none. Where there is none and the page has okbc among its files, okbc is
-  run to make one, and the start waits for it. The user's own take 1 GiB at most: those used least recently make room.
+  run to make one, and the start waits for it. Of an image with places that okbc cannot translate the rest is, and the
+  program ends where it comes to such a place. The user's own take 1 GiB at most: those used least recently make room.
 - Packages of openkal name their programs by a runner and a
   [launch record](https://github.com/openkal-org/openkal-image/blob/main/docs/names.md) beside the name. No runner is needed
   here, and one is a program of another system: a name whose file is one is started as its record says, with the arguments

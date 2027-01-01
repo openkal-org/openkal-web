@@ -43,7 +43,7 @@ export async function askedOf(machine: Machine, { program, given = [], variables
   let at = 0;
   for (const line of says) {
     const there = lines.findIndex((each, index) => index >= at && each.includes(line));
-    if (there < 0) return `${program} ${given.join(" ")}: \`${line}' is not said there: ${said.slice(0, 600)}`;
+    if (there < 0) return `${program} ${given.join(" ")}: \`${line}' is not said there, ${lines.length} lines: ${said.slice(-600)}`;
     at = there + 1;
   }
   if (neverSays?.test(said)) return `${program} ${given.join(" ")}: ${said.match(neverSays)![0]}`;

@@ -402,7 +402,7 @@ async function translate(own: string, digest: string, image: Uint8Array, okbc: s
   overheard.set(outlet, heard);
   try {
     const number = await run({
-      module: okbc, arguments: ["okbc", from, "-o", to, "--quiet", "--progress"], variables: {}, directories: [["/", "/"]], image: okbc,
+      module: okbc, arguments: ["okbc", from, "-o", to, "--partial", "--quiet", "--progress"], variables: {}, directories: [["/", "/"]], image: okbc,
       streams: [outlet, outlet, outlet], memory: 2 ** 32, isLarge: true,
     });
     const { status, failure } = await new Promise<Ended>((ended) => awaited.set(number, ended));

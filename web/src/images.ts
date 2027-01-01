@@ -453,7 +453,7 @@ export class Images {
     try {
       return this.#open(name, kStopped, beside);
     } catch (error) {
-      if (error instanceof Refused) error.message = `${beside[0] ?? this.#worker.startedAs()} needs ${error.message}`;
+      if (error instanceof Refused) error.message = `${beside[0] ?? this.#worker.startedAs()} needs ${name}: ${error.message}`;
       throw error;
     }
   }
