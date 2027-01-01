@@ -79,6 +79,18 @@ static Word copied(Word writes, Word unused) {
     return 9;
 }
 
+/* A copy that waits until it is asked to end, as the program it was made of does. */
+static Word word_of_requests;
+static Word waits(Word unused, Word other) {
+    (void)unused; (void)other;
+    unsigned* word = (unsigned*)(Size)word_of_requests;
+    for (Word tries = 0; !__atomic_load_n(word, __ATOMIC_SEQ_CST); ++tries) {
+        if (tries == 100) CALL1(kal_exit, 1);
+        CALL1(kal_time_sleep, 20000000);
+    }
+    return CALL1(kal_exit, 4);
+}
+
 static unsigned turn;
 static unsigned long long counted;
 
@@ -338,6 +350,28 @@ static Word program(Word a, Word b) {
         say(" "); number(CALL3(kal_process_wait, process, P(&status), P(&by)));
         say(" "); number(status); number(by); number(marker); say("\n");
         return 0;
+    }
+    if (same(what, "starts-slowly")) { /* another one, which is asked to end before it began; this one is told of it */
+        Word process; int by = 9;
+        word_of_requests = CALL0(kal_process_stop_requested);
+        say("starting\n");
+        Word error = start("/bin/large", "hello", (struct how){0}, 0, &process);
+        number(error); say(" "); number(error ? 0 : ended(process, &by)); say(" "); number(by);
+        CALL3(kal_task_wait, word_of_requests, 0, 2000000000);  /* one is over before the other is told, or after */
+        say(" "); number(__atomic_load_n((unsigned*)(Size)word_of_requests, __ATOMIC_SEQ_CST)); say("\n");
+        return 5;
+    }
+    if (same(what, "copies")) {   /* itself, with much to copy, as it is asked to end: the copy hears of it too */
+        static char stack[16384] __attribute__((aligned(16)));
+        Word process; int by = 9; const Size much_more = 48 << 20;
+        word_of_requests = CALL0(kal_process_stop_requested);
+        char* all = (char*)(Size)CALL2(kal_alloc, much_more, 16);
+        for (Size at = 0; at < much_more; at += 4096) all[at] = 1;
+        say("copying\n");
+        CALL1(kal_time_sleep, 15000000);
+        Word error = kal_space_start(P(&waits), 0, P(stack + sizeof stack), P(&process), 0, 0, 0, 0, 0);
+        number(error); say(" "); number(error ? 0 : ended(process, &by)); say("\n");
+        return 5;
     }
     if (same(what, "secret")) {   /* what each operation says; the last is there for the next that asks */
         Word store = 0; static char text[8];

@@ -170,6 +170,37 @@ export const cases: Record<string, Case> = {
     expect(shown.endsWith("heard 1\r\n") && end.status === 3, `it shows ${JSON.stringify(shown)}, status ${end.status}`);
   },
 
+  "a program that is being started is ended by the interruption, and whoever started it is told": async (_, guest, expect, outside, another) => {
+    const told: number[] = [];
+    const machine = another({ translator: "/bin/okbc", translating: (_, percent) => void told.push(percent) });
+    await machine.putFile("/bin/okbc", guest, { executable: true });
+    await machine.putFile("/bin/large", image("slowly"), { executable: true });
+    let shown = "";
+    const terminal = await machine.terminal(80, 24, (bytes) => void (shown += text(bytes)));
+    const program = await machine.run({ module: await WebAssembly.compile(guest), arguments: ["guest", "starts-slowly"], terminal });
+    await until(() => told.length > 0);
+    terminal.type("\x03");
+    const end = await program.ended;
+    expect(shown.endsWith("0 2 1 1\r\n") && end.status === 5, `it shows ${JSON.stringify(shown)}, status ${end.status}`);
+    expect(!told.includes(100), `it did not wait for the translation: ${told}`);
+    // The translation goes on, and the next start has it.
+    expect((await (await machine.run({ module: "/bin/large", arguments: ["/bin/large", "hello"] })).ended).status === 7, "it runs then");
+  },
+
+  "a copy that is being made hears of the interruption": async (machine, guest, expect) => {
+    const module = await WebAssembly.compile(guest);
+    for (let late = 0; late < 64; late += 4) {
+      let shown = "";
+      const terminal = await machine.terminal(80, 24, (bytes) => void (shown += text(bytes)));
+      const program = await machine.run({ module, arguments: ["guest", "copies"], terminal });
+      await until(() => shown.includes("copying"));
+      await new Promise((resolve) => setTimeout(resolve, late));
+      terminal.type("\x03");
+      const end = await program.ended;
+      expect(shown.replace("^C\r\n", "").endsWith("0 4\r\n") && end.status === 5, `${late} ms later it shows ${JSON.stringify(shown)}, status ${end.status}`);
+    }
+  },
+
   "a program starts another and reads what it writes": async (machine, guest, expect) => {
     const end = await runInstalled(machine, guest, "starts");
     expect(end.output === "it says: hello from /bin/guest\n7 0\n", `${JSON.stringify(end)}`);

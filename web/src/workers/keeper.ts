@@ -369,8 +369,7 @@ async function copy(number: number, from: number, thread: bigint) {
     start(number, slot, { thread });
   } catch (error) {
     programs.delete(number);
-    kernel.exports.page_refused(number, kNoMemory);
-    throw error;
+    if (kernel.exports.page_refused(number, kNoMemory)) throw error;
   }
 }
 
@@ -630,8 +629,8 @@ async function begin(number: number, isLarge = false) {
     await place(number, await moduleOf(number), most, isLarge);
   } catch (error) {
     const why = error instanceof NoMemory ? kNoMemory : error instanceof NotTranslated ? kNotSupported : kNotProgram;
-    kernel.exports.page_refused(number, why);
-    throw error;
+    // One that was ended as it was started is nobody's failure; whoever started it knows.
+    if (kernel.exports.page_refused(number, why)) throw error;
   }
 }
 
@@ -672,6 +671,7 @@ async function run(asked: ProgramAsked): Promise<number> {
       const error = kernel.call("page_file", number, asked.module);
       if (error) throw refusal(asked.module, error, kernel.text((to, room) => kernel.exports.page_led_to(number, to, room)));
       await begin(number, asked.isLarge);
+      if (!programs.has(number)) throw new Error(`${asked.module} was ended before it began`);
     } else {
       kernel.call("page_image", number, asked.image);
       await place(number, asked.module, asked.memory, asked.isLarge);
