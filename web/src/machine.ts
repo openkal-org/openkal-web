@@ -2,6 +2,7 @@
 import { spawn, type Made } from "./workers/agent.ts";
 import { keepsFiles } from "./kept.ts";
 import { collect, kLeast } from "./memories.ts";
+import type { PageNetworkOptions } from "./page-network.ts";
 import type { FromKeeper, ProgramAsked, SecretAsked, Snapshot, ToKeeper } from "./workers/messages.ts";
 
 export type { Snapshot };
@@ -44,9 +45,14 @@ export interface MachineOptions {
   trusted?: string[];
   /**
    * Where somebody carries to the network for the page: a WebSocket's address (docs/spec/carrier.md).
-   * Without it programs reach each other and nothing outside.
+   * Without it, and without `page', programs reach each other and nothing outside.
    */
   network?: string;
+  /**
+   * Has the page be its programs' network itself, as far as a browser lets it (docs/spec/network.md): where nobody carries, and
+   * while whoever does is away. Programs trust a certificate more for it, by variables of their environment.
+   */
+  page?: PageNetworkOptions;
   /**
    * What keeps secrets for the user, as a system's keychain does. A page has nothing of the kind by itself; without it
    * programs are told that there is no store.
@@ -168,6 +174,7 @@ export class Machine {
       trusted: options.trusted ?? [],
       translator: options.translator,
       network: options.network,
+      page: options.page,
       volume: options.volume,
       from: options.from ?? "",
       capacity: options.capacity ?? Infinity,
@@ -211,6 +218,14 @@ export class Machine {
   async fileSize(path: string): Promise<number | undefined> {
     const size = await this.#call("page_file_size", path);
     return size < 0 ? undefined : size;
+  }
+
+  /**
+   * Has somebody else carry to the network, at a WebSocket's address, or the page itself, where there is none. Programs go on;
+   * the connections they have end. It fails where nobody is there, and all is as it was.
+   */
+  changeNetwork(carrier?: string): Promise<void> {
+    return this.#ask({ what: "network", carrier });
   }
 
   readFile(path: string): Promise<Uint8Array> {
@@ -337,7 +352,7 @@ export class Machine {
     this.#keeper.post(message);
   }
 
-  #ask(asked: { what: "read"; path: string } | { what: "run"; program: ProgramAsked }
+  #ask(asked: { what: "read"; path: string } | { what: "network"; carrier?: string } | { what: "run"; program: ProgramAsked }
        | { what: "opened" | "save" | "snapshots" | "finish" }
        | { what: "call"; name: string; values: (number | string | Uint8Array)[] }): Promise<any> {
     const id = ++this.#asked;

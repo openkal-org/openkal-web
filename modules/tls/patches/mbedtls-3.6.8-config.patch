@@ -1,0 +1,85 @@
+diff --git a/mbedtls-mbedtls-3.6.8/include/mbedtls/build_info.h b/mbedtls-mbedtls-3.6.8/include/mbedtls/build_info.h
+index 61c75d1..da334b0 100644
+--- a/mbedtls-mbedtls-3.6.8/include/mbedtls/build_info.h
++++ b/mbedtls-mbedtls-3.6.8/include/mbedtls/build_info.h
+@@ -110,7 +110,7 @@
+ 
+ /* X.509, TLS and non-PSA crypto configuration */
+ #if !defined(MBEDTLS_CONFIG_FILE)
+-#include "mbedtls/mbedtls_config.h"
++#include "mbedtls/openkal_web_config.h"
+ #else
+ #include MBEDTLS_CONFIG_FILE
+ #endif
+diff --git a/mbedtls-mbedtls-3.6.8/include/mbedtls/openkal_web_config.h b/mbedtls-mbedtls-3.6.8/include/mbedtls/openkal_web_config.h
+new file mode 100644
+index 0000000..a27cbc5
+--- /dev/null
++++ b/mbedtls-mbedtls-3.6.8/include/mbedtls/openkal_web_config.h
+@@ -0,0 +1,66 @@
++/*
++ * Mbed TLS as the TLS end of openkal-web has it (modules/tls): the server's side of TLS 1.2 and 1.3, ECDHE
++ * over X25519 and P-256, AES-GCM and ChaCha20-Poly1305, and ECDSA P-256 certificates that it writes itself.
++ * What is not named here is not compiled in.
++ *
++ * There is no source of entropy, no clock, no file and no socket of Mbed TLS's own: random bytes come from
++ * the module's host through mbedtls_psa_external_get_random.
++ */
++
++/* Numbers, curves and signatures. */
++#define MBEDTLS_BIGNUM_C
++#define MBEDTLS_ECP_C
++#define MBEDTLS_ECP_DP_SECP256R1_ENABLED
++#define MBEDTLS_ECP_DP_CURVE25519_ENABLED
++#define MBEDTLS_ECP_NIST_OPTIM
++#define MBEDTLS_ECDH_C
++#define MBEDTLS_ECDSA_C
++
++/* Hashes. SHA-1 names keys in certificates and signs nothing. */
++#define MBEDTLS_MD_C
++#define MBEDTLS_SHA1_C
++#define MBEDTLS_SHA256_C
++#define MBEDTLS_SHA384_C
++#define MBEDTLS_HKDF_C
++
++/* Ciphers. */
++#define MBEDTLS_CIPHER_C
++#define MBEDTLS_AES_C
++#define MBEDTLS_GCM_C
++#define MBEDTLS_GCM_LARGE_TABLE
++#define MBEDTLS_CHACHA20_C
++#define MBEDTLS_POLY1305_C
++#define MBEDTLS_CHACHAPOLY_C
++
++/* Keys and certificates. */
++#define MBEDTLS_ASN1_PARSE_C
++#define MBEDTLS_ASN1_WRITE_C
++#define MBEDTLS_OID_C
++#define MBEDTLS_PK_C
++#define MBEDTLS_PK_PARSE_C
++#define MBEDTLS_PK_WRITE_C
++#define MBEDTLS_BASE64_C
++#define MBEDTLS_PEM_WRITE_C
++#define MBEDTLS_X509_USE_C
++#define MBEDTLS_X509_CRT_PARSE_C
++#define MBEDTLS_X509_CREATE_C
++#define MBEDTLS_X509_CRT_WRITE_C
++
++/* TLS 1.3 needs the PSA interface. */
++#define MBEDTLS_PSA_CRYPTO_C
++#define MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG
++#define MBEDTLS_NO_PLATFORM_ENTROPY
++
++/* TLS, the server's side. */
++#define MBEDTLS_SSL_TLS_C
++#define MBEDTLS_SSL_SRV_C
++#define MBEDTLS_SSL_PROTO_TLS1_2
++#define MBEDTLS_SSL_PROTO_TLS1_3
++#define MBEDTLS_SSL_TLS1_3_COMPATIBILITY_MODE
++#define MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_EPHEMERAL_ENABLED
++#define MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
++#define MBEDTLS_SSL_KEEP_PEER_CERTIFICATE
++#define MBEDTLS_SSL_EXTENDED_MASTER_SECRET
++#define MBEDTLS_SSL_SERVER_NAME_INDICATION
++#define MBEDTLS_SSL_ALPN
++#define MBEDTLS_SSL_ALL_ALERT_MESSAGES

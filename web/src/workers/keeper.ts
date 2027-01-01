@@ -6,11 +6,13 @@ import { copied, kLoader, type Asked } from "../images.ts";
 import { Libraries, type Library, type Those, type Told } from "../libraries.ts";
 import { kLarge, kPassing, kSmall, Memories, NoMemory, type Part } from "../memories.ts";
 import { Network } from "../network.ts";
+import type { PageNetworkOptions } from "../page-network.ts";
 import { digestOf, entered, type Readable } from "../okb.ts";
 import { Kernel, type KernelShare } from "../kernel.ts";
 import { refusal } from "../refusal.ts";
 import { kPage, sweeper } from "../sweep.ts";
 import { Translations } from "../translations.ts";
+import { Trust } from "../trust.ts";
 import { codeOf, isSame, kExecutable, type Code } from "../written.ts";
 import {
   kAnswer, kNotThere, kThere, type FromKeeper, type FromStore, type FromTask, type ProgramAsked, type ProgramShare, type Snapshot,
@@ -71,6 +73,8 @@ let trusted: string[] = [];
 let translator: string | undefined;
 let translations: Translations;
 let network: Network | undefined;
+/** Whom programs trust, where the page is their network. */
+let trust: Trust | undefined;
 const programs = new Map<number, Program>();
 const libraries = new Libraries((digest) => [...programs.values()].some((program) => program.libraries.has(digest)));
 /**
@@ -659,7 +663,8 @@ async function run(asked: ProgramAsked): Promise<number> {
   const number = kernel.exports.page_new_program() as number;
   most ||= asked.memory;
   for (const value of asked.arguments) kernel.call("page_argument", number, value);
-  for (const [name, value] of Object.entries(asked.variables))
+  const variables = trust ? await trust.given(asked.variables) : asked.variables;
+  for (const [name, value] of Object.entries(variables))
     kernel.call("page_variable", number, name, value);
   for (const [name, path] of asked.directories) {
     kernel.call("page_put_directory", path);
@@ -834,12 +839,25 @@ async function begins(message: ToKeeper & { say: "begin" }) {
   kernel.exports.page_volume_limit(held);
   kernel.exports.page_secrets(Number(message.secrets));
   if (message.volume) openVolume(message.volume, message.from, message.capacity);
-  if (message.network)
-    network = new Network(kernel, message.network, (servers) => {
+  if (message.network || message.page) beginNetwork({ carrier: message.network, page: message.page });
+}
+
+function beginNetwork(which: { carrier?: string; page?: PageNetworkOptions }): Network {
+  network = new Network(kernel, {
+    ...which,
+    there: (servers) => {
       // The C library asks the name servers this file names.
       const text = servers.map((server) => `nameserver ${server}\n`).join("");
       opened.then(() => putFile("/etc/resolv.conf", new TextEncoder().encode(text))).catch(note);
-    }, () => note("the network is away: nobody carries to it"));
+    },
+    gone: () => note(`the network is away: nobody carries to it${which.page ? ", and the page does what it can" : ""}`),
+  });
+  if (network.authority)
+    trust = new Trust(network.authority, {
+      read: (path) => withFile(path, (file) => file.read(0, file.size)).catch(() => undefined),
+      write: putFile,
+    });
+  return network;
 }
 
 function heardFromPage(message: ToKeeper) {
@@ -863,6 +881,7 @@ function heardFromPage(message: ToKeeper) {
         case "opened": return answer(id, opened.then(() => hasVolume ? Infinity : held));
         case "save": return answer(id, opened.then(save));
         case "snapshots": return answer(id, opened.then(snapshots));
+        case "network": return answer(id, (network ?? beginNetwork({})).change(message.carrier));
         case "finish":
           kernel.exports.page_store_finish();
           return answer(id, closed);

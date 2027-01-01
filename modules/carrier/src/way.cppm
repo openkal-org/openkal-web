@@ -8,8 +8,10 @@ export namespace okweb::carrier {
 
 // What a page reaches.
 struct Reach {
-    // Asked before a connection is begun and before each letter.
-    std::function<bool(const Address&)> allowed;
+    // Asked before a connection is begun and before each letter. A page asks for the address and
+    // not for the name, so nothing comes behind this. Where nothing is given it is the Internet:
+    // neither this machine nor what stands beside it, as a router.
+    std::function<bool(const Address&)> allowed = reaches_internet;
     // Where the page has this system's loopback, whose own addresses are the page's; without it the
     // loopback is not reached.
     std::optional<Address> loopback_as;

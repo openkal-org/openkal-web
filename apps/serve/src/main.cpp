@@ -94,9 +94,10 @@ int serve(const cmdline::ParsedArgs& given) {
     };
     if (const auto network = given.value("network")) {
         options.reach.emplace();
-        options.reach->allowed = [others = *network == "others"](const carrier::Address& address) {
-            return !others || !carrier::is_own(address);
-        };
+        if (*network != "internet")
+            options.reach->allowed = [all = *network == "all"](const carrier::Address& address) {
+                return all || !carrier::is_own(address);
+            };
         if (const auto text = given.value("loopback-as")) {
             options.reach->loopback_as = carrier::address_of(*text);
             if (!options.reach->loopback_as || options.reach->loopback_as->length != 4)
@@ -138,10 +139,12 @@ int main(int argc, char* argv[]) {
             "free"))
         .option(cmdline::Option("word").takes_value().value_name("WORD").help(
             "What the address has behind the port, a secret; else one is made at each start"))
-        .option(cmdline::Option("network")
-                    .takes_value()
-                    .values({"all", "others"})
-                    .help("The page's programs reach `all', or `others': not this machine"))
+        .option(
+            cmdline::Option("network")
+                .takes_value()
+                .values({"internet", "others", "all"})
+                .help("The page's programs reach the `internet'; or `others' as well, those of the "
+                      "local network; or `all', this machine too"))
         .option(cmdline::Option("loopback-as")
                     .takes_value()
                     .value_name("ADDRESS")

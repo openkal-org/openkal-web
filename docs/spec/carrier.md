@@ -67,7 +67,11 @@ A carrier acts with the rights of the system it runs on, so it serves only whom 
 
 - it listens on the loopback, or behind a connection that is authenticated and encrypted;
 - its address holds a secret of at least 128 bits, given to the page by whoever started both;
-- it refuses a WebSocket whose `Origin` is not the page's. A request without one is not a page's: engines always say it.
+- it refuses a WebSocket whose `Origin` is not the page's. A request without one is not a page's: engines always say it;
+- it refuses every address that is not the Internet's, unless whoever started it has said otherwise: its own system's, those of
+  a local network, and those of IPv6 that have one of these in them. A page that is not what it seems would reach a router with
+  them. The page names addresses and not names, so what a name leads to is known when this is asked. Name servers that the
+  carrier itself named (6) are reached for letters to them.
 
 `modules/carrier` is a carrier as a C++ library, for an app that has the page in a web view, and `apps/serve` a program
 over it. It serves the page's files at the same port, isolated as shared memory needs, beneath a word in the address. The

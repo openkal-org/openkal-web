@@ -32,7 +32,8 @@ async function outcomes() {
   if (!crossOriginIsolated) return say({ name: "the page is isolated", ms: 0, failure: "it is not" });
   const kernel = await WebAssembly.compile(await fetched("kernel.wasm"));
   const guest = await guestFile(await fetched("guest.wasm"));
-  const outside = { ...about.outside, images: () => fetched("images.tgz") };
+  const outside = { ...about.outside, images: () => fetched("images.tgz"),
+    tls: async () => WebAssembly.compile(await fetched("tls.wasm")) };
   // `?2/4': the second of four pages that share the cases. Behind `#' it would be the same page to a browser.
   const [part, parts] = location.search ? location.search.slice(1).split("/").map(Number) : [1, 1];
   for (const [name, body] of Object.entries(cases).filter((_, at) => at % parts === part - 1)) {

@@ -63,6 +63,8 @@ std::expected<Socket, int> letters(std::uint8_t length);
 std::vector<Address> name_servers();
 // Whether an address is this machine's, or stands for it.
 bool is_own(const Address& address);
+// The Internet, and no part of it that is this machine.
+bool reaches_internet(const Address& address);
 
 struct Watched {
     int descriptor;

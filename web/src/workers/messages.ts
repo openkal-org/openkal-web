@@ -2,6 +2,7 @@
 import type { Asked } from "../images.ts";
 import type { KernelShare } from "../kernel.ts";
 import type { News } from "../libraries.ts";
+import type { PageNetworkOptions } from "../page-network.ts";
 import type { Code } from "../written.ts";
 
 /** A program as the worker of a task has it. A program that ended leaves its memory to a later one, so each has a number. */
@@ -94,11 +95,12 @@ export type ToKeeper =
   /** All workers are ended as they are, and `left' is said. */
   | { say: "leave" }
   | { say: "begin"; stopped: Int32Array; module: WebAssembly.Module; kernelMemory: number; files?: number; reserve?: number; least: number;
-      lenient: boolean; trusted: string[]; translator?: string; network?: string; secrets: boolean; volume?: string; from: string; capacity: number }
+      lenient: boolean; trusted: string[]; translator?: string; network?: string; page?: PageNetworkOptions; secrets: boolean; volume?: string; from: string; capacity: number }
   | { say: "ask"; id: number; what: "call"; name: string; values: (number | string | Uint8Array)[] }
   | { say: "ask"; id: number; what: "read"; path: string }
   | { say: "ask"; id: number; what: "run"; program: ProgramAsked }
   | { say: "ask"; id: number; what: "opened" | "save" | "snapshots" | "finish" }
+  | { say: "ask"; id: number; what: "network"; carrier?: string }
   | { say: "tell"; name: string; values: (number | string | Uint8Array)[] };
 
 export type FromKeeper =

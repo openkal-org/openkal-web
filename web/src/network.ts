@@ -1,6 +1,8 @@
-// What goes out of the page and comes in, between the kernel's ways and the carrier.
-import { Carrier, kDatagram, kStream, kWindow, type Address, type Ways } from "./carrier.ts";
+// What goes out of the page and comes in, between the kernel's ways and whoever has the network: a carrier, or the page itself.
+import { Carrier, kDatagram, kStream, kWindow, type Address, type Exit, type Ways } from "./carrier.ts";
 import type { Kernel } from "./kernel.ts";
+import { isOfPage } from "./names.ts";
+import { PageNetwork, type PageNetworkOptions } from "./page-network.ts";
 
 /** `okal::control::Way::State'. */
 const kOpening = 1, kOpened = 2, kLetters = 3, kOver = 4;
@@ -10,6 +12,7 @@ const kAddress = 32;
 const kSoon = 250, kLate = 4000;
 
 interface Way {
+  exit: Exit;
   /** How much may still be sent before the other side takes some. */
   room: number;
   /** What came and the program had no room for yet. */
@@ -18,39 +21,121 @@ interface Way {
   finishedIn: boolean;
 }
 
+export interface NetworkOptions {
+  /** Where somebody carries: a WebSocket's address. */
+  carrier?: string;
+  /** What the page needs to be the network itself, where nobody carries. */
+  page?: PageNetworkOptions;
+  /** Is told the name servers each time that they are others. */
+  there(servers: string[]): void;
+  /** Is told each time that whoever carried is gone. */
+  gone(): void;
+}
+
 export class Network implements Ways {
   readonly #kernel: Kernel;
   readonly #ways = new Map<number, Way>();
   readonly #buffer: number;
   readonly #address: number;
-  readonly #url: string;
-  readonly #there: (servers: string[]) => void;
-  #carrier!: Carrier;
-  /** Until it is tried again, where the carrier is gone. */
+  readonly #options: NetworkOptions;
+  readonly #page?: PageNetwork;
+  /** Who carries; at the beginning somebody who did not say so yet, and what is asked for meanwhile waits for it. */
+  #carrier?: Carrier;
+  /** Where, also while nobody does: until it is tried again there. */
+  #url?: string;
   #pause = kSoon;
-  readonly #gone: () => void;
-  #isThere = true;
+  #later?: ReturnType<typeof setTimeout>;
+  #isToldGone = false;
 
-  /** `there' is told the name servers each time that the carrier comes, and `gone' is told each time that it goes. */
-  constructor(kernel: Kernel, url: string, there: (servers: string[]) => void, gone: () => void) {
+  constructor(kernel: Kernel, options: NetworkOptions) {
     this.#kernel = kernel;
-    this.#url = url;
-    this.#there = there;
-    this.#gone = gone;
+    this.#options = options;
     this.#buffer = kernel.exports.page_take(kSome) >>> 0;
     this.#address = kernel.exports.page_take(kAddress) >>> 0;
-    // What is asked for before the carrier came waits for it.
-    kernel.exports.page_network(1);
-    this.#connect();
+    if (options.page) this.#page = new PageNetwork(options.page, this);
+    this.#url = options.carrier;
+    if (this.#url) this.#carrier = this.#reach(this.#url, () => {}, () => {});
+    else if (this.#page) options.there(this.#page.servers);
+    kernel.exports.page_network(this.#carrier || this.#page ? 1 : 0);
   }
 
-  #connect() {
-    this.#carrier = new Carrier(this.#url, this, (servers) => {
+  /** The certificate that programs are to trust as well, where the page is the network or may come to be. */
+  get authority(): string | undefined {
+    return this.#page?.authority;
+  }
+
+  /**
+   * Has somebody else carry, or the page itself where there is no address. The one before is left once the new one is there, and
+   * what it carried ends. It fails, and all is as it was, where nobody is there.
+   */
+  change(url: string | undefined): Promise<void> {
+    if (url !== undefined)
+      return new Promise((resolve, reject) => {
+        this.#reach(url, resolve, () => reject(new Error(`nobody carries to the network at ${url}`)));
+      });
+    if (!this.#page) return Promise.reject(new Error("the page is not its programs' network: nothing was given for that (`MachineOptions.page')"));
+    this.#leave();
+    this.#url = undefined;
+    clearTimeout(this.#later);
+    this.#options.there(this.#page.servers);
+    return Promise.resolve();
+  }
+
+  /** Asks somebody to carry: `there' once he does, `lost' where he does not. */
+  #reach(url: string, there: () => void, lost: () => void): Carrier {
+    const carrier: Carrier = new Carrier(url, this, (servers) => {
+      if (this.#carrier !== carrier) this.#leave();
+      this.#carrier = carrier;
+      this.#url = url;
       this.#pause = kSoon;
-      this.#isThere = true;
+      this.#isToldGone = false;
+      clearTimeout(this.#later);
       this.#kernel.exports.page_network(1);
-      this.#there(servers);
-    }, () => this.#lost());
+      this.#options.there(servers);
+      there();
+    }, () => {
+      if (this.#carrier === carrier) this.#lost();
+      else lost();
+    });
+    return carrier;
+  }
+
+  /** Nobody carries any more: what was carried ends. */
+  #leave() {
+    const carrier = this.#carrier;
+    if (!carrier) return;
+    this.#carrier = undefined;
+    carrier.end();
+    for (const [number, { exit }] of [...this.#ways])
+      if (exit === carrier) {
+        this.#ways.delete(number);
+        this.#refuse(number);
+      }
+  }
+
+  // Whoever carried is gone: until he is there again the page does what it can, or nothing is opened. An app that was suspended
+  // has lost its sockets, and listens again when it goes on.
+  #lost() {
+    this.#leave();
+    if (!this.#isToldGone) {
+      this.#options.gone();
+      if (this.#page) this.#options.there(this.#page.servers);
+      else this.#kernel.exports.page_network(0);
+    }
+    this.#isToldGone = true;
+    const again = () => void this.#reach(this.#url!, () => {}, () => this.#tryLater(again));
+    this.#tryLater(again);
+  }
+
+  #tryLater(again: () => void) {
+    clearTimeout(this.#later);
+    this.#later = setTimeout(again, this.#pause);
+    this.#pause = Math.min(this.#pause * 2, kLate);
+  }
+
+  /** Who is to have a connection: whom the page gave an address it goes to itself. */
+  #exitTo(address: Address): Exit | undefined {
+    return this.#page && isOfPage(address.bytes) ? this.#page : this.#carrier ?? this.#page;
   }
 
   /** The kernel says that a way has something to carry, or to end. */
@@ -60,18 +145,20 @@ export class Network implements Ways {
     if (state === kOver) return this.#end(number);
     if (!way) {
       if (state !== kOpening && state !== kLetters) return;
+      const to = this.#readAddress(), exit = this.#exitTo(to);
       // The kernel let it be asked for before it was told that the carrier is gone: nobody would answer.
-      if (!this.#isThere) return this.#refuse(number);
-      way = { room: kWindow, came: [], finishedOut: false, finishedIn: false };
+      if (!exit) return this.#refuse(number);
+      way = { exit, room: kWindow, came: [], finishedOut: false, finishedIn: false };
       this.#ways.set(number, way);
-      this.#carrier.open(number, state === kLetters ? kDatagram : kStream, this.#readAddress());
+      exit.open(number, state === kLetters ? kDatagram : kStream, to);
     }
     if (state === kOpened) this.#pump(number, way);
     if (state === kLetters)
       for (;;) {
         const size = this.#kernel.exports.page_way_letter(number, this.#buffer, kSome, this.#address);
         if (size < 0) break;
-        this.#carrier.letter(number, this.#kernel.bytes(this.#buffer, size), this.#readAddress());
+        const to = this.#readAddress(), exit = this.#page && isOfPage(to.bytes) ? this.#page : way.exit;
+        exit.letter(number, this.#kernel.bytes(this.#buffer, size), to);
       }
   }
 
@@ -82,18 +169,18 @@ export class Network implements Ways {
       if (size === 0) break;
       if (size < 0) {
         way.finishedOut = true;
-        this.#carrier.finish(number);
+        way.exit.finish(number);
         break;
       }
       way.room -= size;
-      this.#carrier.bytes(number, this.#kernel.bytes(this.#buffer, size));
+      way.exit.bytes(number, this.#kernel.bytes(this.#buffer, size));
     }
     while (way.came.length) {
       const [bytes] = way.came;
       const some = bytes.subarray(0, kSome);
       this.#kernel.bytes(this.#buffer, some.length).set(some);
       const taken = exports.page_way_give(number, this.#buffer, some.length) >>> 0;
-      if (taken) this.#carrier.room(number, taken);
+      if (taken) way.exit.room(number, taken);
       if (taken === bytes.length) way.came.shift();
       else way.came[0] = bytes.subarray(taken);
       if (taken < some.length) break;
@@ -112,7 +199,8 @@ export class Network implements Ways {
   }
 
   #end(number: number) {
-    if (this.#ways.delete(number)) this.#carrier.close(number);
+    const way = this.#ways.get(number);
+    if (this.#ways.delete(number)) way!.exit.close(number);
     this.#kernel.exports.page_way_end(number);
   }
 
@@ -149,18 +237,6 @@ export class Network implements Ways {
     this.#kernel.bytes(this.#buffer, bytes.length).set(bytes);
     this.#writeAddress(from);
     this.#kernel.exports.page_way_came(number, this.#buffer, bytes.length, this.#address);
-  }
-
-  // Whoever carried is gone: what was open ends, and nothing is opened until somebody carries again. An app that was
-  // suspended has lost its sockets, and listens again when it goes on.
-  #lost() {
-    this.#kernel.exports.page_network(0);
-    for (const number of [...this.#ways.keys()]) this.#refuse(number);
-    this.#ways.clear();
-    if (this.#isThere) this.#gone();
-    this.#isThere = false;
-    setTimeout(() => this.#connect(), this.#pause);
-    this.#pause = Math.min(this.#pause * 2, kLate);
   }
 
   #readAddress(): Address {
