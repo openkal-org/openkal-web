@@ -1,7 +1,9 @@
 // The page's worker: it has the kernel, makes the workers tasks run in and takes them away, and passes on
 // what the page asks and is told. It never waits, so that it can always be asked.
 import { endAll, maker, spawn, type Made } from "./agent.ts";
-import { imageOf, isImage, namesFor, stop, type Image } from "../image.ts";
+import { ask, imageOf, isImage, namesFor, stop, type Image } from "../image.ts";
+import { copied, kLoader, type Asked } from "../images.ts";
+import { Libraries, type Library, type Those, type Told } from "../libraries.ts";
 import { kLarge, kPassing, kSmall, Memories, NoMemory, type Part } from "../memories.ts";
 import { Network } from "../network.ts";
 import { digestOf, entered, type Readable } from "../okb.ts";
@@ -9,8 +11,9 @@ import { Kernel, type KernelShare } from "../kernel.ts";
 import { refusal } from "../refusal.ts";
 import { kPage, sweeper } from "../sweep.ts";
 import { Translations } from "../translations.ts";
-import type {
-  FromKeeper, FromStore, FromTask, ProgramAsked, Snapshot, ToKeeper, ToStore, ToTask,
+import {
+  kAnswer, kNotThere, kThere, type FromKeeper, type FromStore, type FromTask, type ProgramAsked, type ProgramShare, type Snapshot,
+  type ToKeeper, type ToStore, type ToTask,
 } from "./messages.ts";
 
 interface TaskWorker {
@@ -24,6 +27,7 @@ interface TaskWorker {
    * has not collected them.
    */
   has: Map<WebAssembly.Memory, number>;
+  told: Told;
   /** The memory it clears. */
   clears?: WebAssembly.Memory;
   /** It is ended once its task is over, and not kept for the next. */
@@ -34,7 +38,10 @@ interface Program {
   module: WebAssembly.Module;
   memory: WebAssembly.Memory;
   image: Image;
+  /** The slot of its first task: its main thread. */
+  main: number;
   tasks: Set<TaskWorker>;
+  libraries: Those;
   failure?: string;
   /** It is over, and its tasks are leaving. */
   end?: { status: number; terminated: number; late: ReturnType<typeof setTimeout> };
@@ -53,6 +60,8 @@ const kNoMemory = 4, kNotSupported = 7, kNotProgram = 14;
 class NotTranslated extends Error {}
 
 let kernel: Kernel;
+/** What a program may ask for: openkal's functions, and the loader's. */
+let provided: ReadonlyMap<string, Function>;
 let memories: Memories;
 let share: KernelShare;
 let lenient = false;
@@ -62,6 +71,7 @@ let translator: string | undefined;
 let translations: Translations;
 let network: Network | undefined;
 const programs = new Map<number, Program>();
+const libraries = new Libraries((digest) => [...programs.values()].some((program) => program.libraries.has(digest)));
 /**
  * Modules by the file they are, as it was: programs that are started again are not compiled again. The ones that were
  * not started for longest are given up beyond so many bytes, of which an engine holds two and a half times as many.
@@ -83,7 +93,7 @@ const toTask = (worker: TaskWorker, message: ToTask) => worker.port.post(message
 
 function newWorker(): TaskWorker {
   const stack = kernel.exports.page_take(kTaskStack) >>> 0;
-  const worker: TaskWorker = { port: spawn("task"), stack, slot: 0, program: 0, has: new Map(), ends: false };
+  const worker: TaskWorker = { port: spawn("task"), stack, slot: 0, program: 0, has: new Map(), told: new Map(), ends: false };
   worker.port.listen(
     (message: FromTask) => heard(worker, message),
     (error) => gone(worker, String(error)),
@@ -100,6 +110,13 @@ function endWorker(worker: TaskWorker, isRunning = false) {
   void worker.port.end().then(() => setTimeout(() => kernel.exports.page_give_back(worker.stack), isRunning ? kMoment : 0));
 }
 
+/** A program that keeps requests to end for itself has one: it finds it as it next waits, or computes. */
+function requested(number: number) {
+  kernel.exports.page_requested(number);
+  const program = programs.get(number);
+  if (program) ask(program.image, program.memory);
+}
+
 function start(number: number, slot: number, { level = 0, thread = 0n, isFirst = false } = {}) {
   const program = programs.get(number);
   if (isLeaving) return;
@@ -111,12 +128,13 @@ function start(number: number, slot: number, { level = 0, thread = 0n, isFirst =
   worker.slot = slot;
   worker.program = number;
   program.tasks.add(worker);
-  const share = {
+  const share: ProgramShare = {
     number, moduleNumber, memoryNumber: memories.numberOf(memory), lenient,
-    ...(worker.has.get(memory) === moduleNumber ? {} : { module, memory }),
+    ...(worker.has.get(memory) === moduleNumber ? {} : { module, memory }), ...libraries.news(worker.told, program.libraries),
   };
   worker.has.set(memory, moduleNumber);
-  toTask(worker, level ? { say: "carry on", program: share, slot, level } : { say: "run", program: share, slot, thread, isFirst });
+  const isMain = slot === program.main;
+  toTask(worker, level ? { say: "carry on", program: share, slot, isMain, level } : { say: "run", program: share, slot, isMain, thread, isFirst });
 }
 
 function numberOf(module: WebAssembly.Module): number {
@@ -162,11 +180,16 @@ function heard(worker: TaskWorker, message: FromTask) {
     case "spawn":
       return void begin(message.program).catch(note);
     case "request":
-      return kernel.exports.page_requested(message.program);
+      return requested(message.program);
     case "outside":
       return network?.stirred(message.way);
     case "secret":
       return askSecret(message.number);
+    case "library":
+      return void library(message.program, message.asked).then((found) => {
+        worker.told.set(found.digest, new Set(found.found.keys));
+        answerAbout(message.answer, found);
+      }, (error) => answerAbout(message.answer, error instanceof Error ? error.message : String(error)));
     case "copy":
       return void copy(message.program, message.from, message.thread).catch(note);
     case "ended":
@@ -282,7 +305,7 @@ function dropped(memory: WebAssembly.Memory) {
 async function place(number: number, module: WebAssembly.Module, most: number, isLarge = false) {
   const image = imageOf(module);
   // One that asks for what is not there is refused before any of it runs.
-  namesFor(module, image, kernel.openkal, lenient);
+  namesFor(module, image, provided, lenient);
   const kLargeImage = 16 << 20;
   const had = numberOf(module), memory = await memories.make(image.end, most, isLarge || image.end > kLargeImage ? kLarge : kSmall,
     (memory) => hadLast.get(memory) === had);
@@ -294,7 +317,7 @@ async function place(number: number, module: WebAssembly.Module, most: number, i
     tellHoles(number, memory);
     return kernel.exports.page_begin(number, image.base, image.end, image.entry, memories.largest(memory));
   });
-  programs.set(number, { module, memory, image, tasks: new Set() });
+  programs.set(number, { module, memory, image, main: slot, tasks: new Set(), libraries: libraries.openedBy(module) });
   start(number, slot, { isFirst: true });
 }
 
@@ -314,19 +337,21 @@ function begunIn(memory: WebAssembly.Memory, begin: () => number): number {
 /** Begins a program in a copy of another one's memory, with the thread register of the task that asked for it. */
 async function copy(number: number, from: number, thread: bigint) {
   try {
-    const { module, image, memory: whose } = programs.get(from)!, had = numberOf(module);
+    const { module, image, memory: whose, libraries: those } = programs.get(from)!, had = numberOf(module);
     const parts = writtenOf(number, whose);
     const memory = await memories.make(parts.at(-1)![1], most, kPassing, (memory) => hadLast.get(memory) === had);
     hadLast.set(memory, had);
     const slot = begunIn(memory, () => {
       // Of a stack most was never written to, and the memory is clear.
       const all = new Uint8Array(memory.buffer), others = new Uint8Array(whose.buffer), { next } = sweeper(whose), kSome = 16 * kPage;
-      for (const [begin, end] of parts)
+      // What the modules and their runner share lies before all of them.
+      for (const [begin, end] of [[0, image.base] as Part, ...parts])
         for (let at = begin; (at = next(at, end)) < end; at += kSome) all.set(others.subarray(at, Math.min(at + kSome, end)), at);
+      copied(memory);
       tellHoles(number, memory);
       return kernel.exports.page_begin_copy(number);
     });
-    programs.set(number, { module, memory, image, tasks: new Set() });
+    programs.set(number, { module, memory, image, main: slot, tasks: new Set(), libraries: new Map(those) });
     start(number, slot, { thread });
   } catch (error) {
     programs.delete(number);
@@ -378,7 +403,7 @@ class Overheard {
 const overheard = new Map<number, Overheard>();
 
 /** Has okbc write a module from an image, as a program like any other, and keeps it among the user's own. */
-async function translate(own: string, digest: string, image: Uint8Array, okbc: string, told: (percent: number) => void): Promise<WebAssembly.Module> {
+async function translate(own: string, digest: string, image: Uint8Array, okbc: string, told: (percent: number) => void): Promise<Translated> {
   const { exports } = kernel;
   const from = `${own}/${digest}.image`, to = `${own}/${digest}.new`;
   putFile(from, image);
@@ -387,14 +412,13 @@ async function translate(own: string, digest: string, image: Uint8Array, okbc: s
   overheard.set(outlet, heard);
   try {
     const number = await run({
-      module: okbc, arguments: ["okbc", from, "-o", to, "--quiet", "--progress"], variables: {}, directories: [["/", "/"]], image: okbc,
+      module: okbc, arguments: ["okbc", from, "-o", to, "--partial", "--quiet", "--progress"], variables: {}, directories: [["/", "/"]], image: okbc,
       streams: [outlet, outlet, outlet], memory: 2 ** 32, isLarge: true,
     });
     const { status, failure } = await new Promise<Ended>((ended) => awaited.set(number, ended));
     if (status) throw new Error(failure || heard.reason || `okbc ended with ${status}`);
     const module = await withFile(to, compiled);
-    translations.keep(own, digest, to, module);
-    return module;
+    return { module, path: translations.keep(own, digest, to, module) };
   } finally {
     overheard.delete(outlet);
     exports.page_close(outlet);
@@ -403,20 +427,26 @@ async function translate(own: string, digest: string, image: Uint8Array, okbc: s
   }
 }
 
-const translating = new Map<string, { ended: Promise<WebAssembly.Module>; percent: number }>();
+/** A module, and the file it was read from. */
+interface Translated {
+  module: WebAssembly.Module;
+  path: string;
+}
+const translating = new Map<string, { ended: Promise<Translated>; percent: number }>();
 
 /**
  * The module an image was translated to, by what the image is; it is translated where it was not yet. `what' it is, and
  * the name it was `started' by.
  */
 async function translatedAs(number: number, digest: string, what: string, started: string,
-                            image: () => Promise<Uint8Array>): Promise<WebAssembly.Module> {
+                            image: () => Promise<Uint8Array>): Promise<Translated> {
   const own = translations.ofUser(number), key = `${own}/${digest}`;
   let going = translating.get(key);
   if (!going) {
-    const begun = going = { percent: 0, ended: undefined! as Promise<WebAssembly.Module> };
-    begun.ended = translations.find(own, digest, (path) => withFile(path, compiled)).then(async (there) => {
-      if (there) return there;
+    const begun = going = { percent: 0, ended: undefined! as Promise<Translated> };
+    let path = "";
+    begun.ended = translations.find(own, digest, (from) => withFile(path = from, compiled)).then(async (module) => {
+      if (module) return { module, path };
       if (!translator) throw new NotTranslated(`${what} is not translated yet, and there is no okbc here to do it (${digest})`);
       try {
         return await translate(own, digest, await image(), translator, (percent) => void (begun.percent = percent));
@@ -450,7 +480,62 @@ async function moduleOfOkb(number: number, file: Readable, started: string): Pro
     // One that was made for another runner than this is as if there were none.
     if (isImage(module)) return module;
   }
-  return translatedAs(number, image.sha256, image.name, started, () => image.content());
+  return (await translatedAs(number, image.sha256, image.name, started, () => image.content())).module;
+}
+
+// ---- libraries that programs open ----
+
+/** The library a file holds, or one that the program opened before, its module made where there is none yet. */
+async function library(number: number, asked: Asked): Promise<{ digest: string; found: Library }> {
+  const program = programs.get(number);
+  if (!program) throw new Error("the program is over");
+  if ("digest" in asked) {
+    // The program opened it, so it has it, and that one is not given up.
+    const found = program.libraries.get(asked.digest)!;
+    return { digest: asked.digest, found };
+  }
+  const { name, bytes, key } = asked, begins = String.fromCharCode(...bytes.subarray(0, 4));
+  const whole: Readable = { size: bytes.length, read: (at, length) => bytes.slice(at, at + length) };
+  const isOkb = begins === "PK\x03\x04", image = isOkb ? await entered(whole, name, trusted) : undefined;
+  const digest = image ? image.sha256 : await digestOf(bytes);
+  let found = libraries.get(digest);
+  if (!found) {
+    if (begins === "\0asm") found = madeOf(await WebAssembly.compile(bytes), bytes);
+    else if (image || String.fromCharCode(...bytes.subarray(0, 4), ...bytes.subarray(8, 16)) === "\x7fELF\0OPENKAL") {
+      const brought = await image?.translated(), made = brought && await WebAssembly.compile(brought);
+      if (made && isImage(made)) found = madeOf(made, brought);
+      else {
+        const { module, path } = await translatedAs(number, digest, image?.name ?? name, name, async () => image ? image.content() : bytes);
+        found = { module, size: await withFile(path, ({ size }) => size), keys: new Set(), open: () => kernel.call("page_open_file", path) };
+      }
+    } else throw new Error(`${name}: it is no image of openkal`);
+  }
+  program.libraries.set(digest, found);
+  libraries.opened(program.module, digest, found, key);
+  return { digest, found };
+}
+function madeOf(module: WebAssembly.Module, bytes: Uint8Array): Library {
+  return { module, size: bytes.length, keys: new Set(), open: () => {
+    const number = kernel.exports.page_new_file(0);
+    kernel.call("page_add_to_file", number, bytes);
+    return number;
+  } };
+}
+
+/** Tells the worker that waits for it. */
+function answerAbout(at: number, answer: { digest: string; found: Library } | string) {
+  const view = new DataView(kernel.memory.buffer, at, kAnswer.room), put = (where: number, text: string) => {
+    const bytes = new TextEncoder().encode(text).subarray(0, kAnswer.room - where);
+    kernel.bytes(at + where, bytes.length).set(bytes);
+    return bytes.length;
+  };
+  const file = typeof answer === "string" ? 0 : answer.found.open();
+  if (typeof answer !== "string") put(kAnswer.digest, answer.digest);
+  view.setInt32(kAnswer.file, file, true);
+  view.setInt32(kAnswer.size, put(kAnswer.why, typeof answer === "string" ? answer : file < 0 ? "its module is gone" : ""), true);
+  const state = new Int32Array(kernel.memory.buffer, at + kAnswer.state, 1);
+  Atomics.store(state, 0, typeof answer === "string" || file < 0 ? kNotThere : kThere);
+  Atomics.notify(state, 0);
 }
 
 /** The module a program's file is, or that its image was translated to. */
@@ -474,7 +559,7 @@ function moduleOf(number: number): Promise<WebAssembly.Module> {
       if (String.fromCharCode(...file.read(8, 8)) !== "\0OPENKAL")
         throw new Error(`${started} is a program of another system, and no image of openkal`);
       const image = file.read(0, file.size);
-      return translatedAs(number, await digestOf(image), started, started, async () => image);
+      return (await translatedAs(number, await digestOf(image), started, started, async () => image)).module;
     }
     if (isOkb) return moduleOfOkb(number, file, started);
     throw new Error("not a program");
@@ -681,7 +766,7 @@ async function begins(message: ToKeeper & { say: "begin" }) {
     deeper: () => {},
     // Asked with the lock held, by a key that was typed or a program that ended: answered after.
     spawn: (number) => queueMicrotask(() => void begin(number).catch(note)),
-    request: (number) => queueMicrotask(() => kernel.exports.page_requested(number)),
+    request: (number) => queueMicrotask(() => requested(number)),
     outside: (way) => queueMicrotask(() => network?.stirred(way)),
     secret: () => {},
     copy: () => {},
@@ -690,6 +775,7 @@ async function begins(message: ToKeeper & { say: "begin" }) {
     ended: (...end) => queueMicrotask(() => ended(...end)),
   });
   kernel.exports.__wasm_call_ctors();
+  provided = new Map([...kernel.openkal, ...kLoader.map((name) => [name, () => 0n] as const)]);
   translations = new Translations(kernel);
   // Files have three quarters of it, or what was said.
   held = Math.min(message.files ?? Infinity, memories.largest(share.memory) * 0.75);

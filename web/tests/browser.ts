@@ -24,6 +24,7 @@ execFileSync(process.env.ESBUILD!, [
 await writeFile(join(work, "index.html"), '<!doctype html><script type="module" src="page.js"></script>');
 await copyFile(process.env.KERNEL!, join(work, "kernel.wasm"));
 await copyFile(process.env.GUEST!, join(work, "guest.wasm"));
+await copyFile(join(here, "images.tgz"), join(work, "images.tgz"));
 if (process.env.PROGRAM) await copyFile(process.env.PROGRAM, join(work, "program.wasm"));
 
 const served = await serving(work, ...withNetwork);

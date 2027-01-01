@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Host } from "../src/host.ts";
+import { Libraries, type Told } from "../src/libraries.ts";
 import { Machine, type MachineOptions } from "../src/machine.ts";
 import type { Kernel } from "../src/kernel.ts";
 import { type Engine, kLarge, kUnit, Memories, NoMemory } from "../src/memories.ts";
@@ -21,7 +22,9 @@ const guest = await guestFile(await readFile(process.env.GUEST!));
 const served = await serving(...withNetwork);
 const echoing = await echoes();
 const directory = await mkdtemp(join(tmpdir(), "openkal-web-"));
-const outside = { network: served.network, ...echoing.ports, volumes: `${directory}/`, alone: false };
+const emptyModule = () => new WebAssembly.Module(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+const images = async () => new Uint8Array(await readFile(new URL("images.tgz", import.meta.url)));
+const outside = { network: served.network, ...echoing.ports, volumes: `${directory}/`, alone: false, images };
 after(async () => {
   served.close();
   echoing.close();
@@ -148,6 +151,23 @@ test("the translations that were used least recently make room for a new one", a
   assert.equal(await translations.find(own, "b".repeat(64), async () => module), module);
   assert.ok(Date.now() - files.get(nameOf("b"))!.modified < kHour, "it is marked as used");
   assert.equal(await translations.find(own, "a".repeat(64), async () => module), undefined);
+});
+
+test("libraries that no program has make room for others, and each worker is told of what it lacks", () => {
+  const held = new Set<string>(), libraries = new Libraries((digest) => held.has(digest), 100);
+  const made = (size: number) => ({ module: emptyModule(), size, keys: new Set<string>(), open: () => 0 });
+  const program = emptyModule(), another = emptyModule(), told: Told = new Map();
+  for (const [digest, size] of [["a", 40], ["b", 40]] as const) libraries.opened(program, digest, made(size), `file of ${digest}`);
+  const first = libraries.news(told, libraries.openedBy(program));
+  assert.deepEqual(first.libraries?.map(({ digest, keys }) => [digest, keys]), [["a", ["file of a"]], ["b", ["file of b"]]]);
+  assert.deepEqual(libraries.news(told, libraries.openedBy(program)), {});
+  held.add("a");
+  libraries.opened(another, "c", made(40), "");
+  assert.deepEqual([...libraries.openedBy(program).keys()], ["a"]);
+  assert.deepEqual([...libraries.openedBy(another).keys()], ["c"]);
+  assert.deepEqual(libraries.news(told, libraries.openedBy(program)), { gone: ["b"] });
+  libraries.opened(program, "a", libraries.get("a")!, "the same by another name");
+  assert.deepEqual(libraries.news(told, libraries.openedBy(program)).libraries?.map(({ keys }) => keys.length), [2]);
 });
 
 test("of a memory what holds something is found and cleared, by pages", () => {

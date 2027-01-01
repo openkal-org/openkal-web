@@ -9,12 +9,32 @@ export interface Image {
   translation?: number;
   /** Where the word lies that stops the program as it computes. */
   stop?: number;
+  /** And the one by which a program that computes hears that it was asked for something (M-29). */
+  asked?: number;
   /** The names it asks for. */
   imports: string[];
   /** Those it can do without, and the words of the image that hold their addresses. */
   weak: { name: string; at: number[] }[];
   /** What the engine must have beyond WebAssembly's core, threads and vectors. */
   needs: string[];
+  /** The libraries it was made with, by the names it needs them by, and where each lies. */
+  libraries?: { name: string; at: number; sha256?: string }[];
+  /** A program that libraries may come to as it runs (M-28). */
+  opens?: boolean;
+  /** Of such a library: the name others need it by. */
+  library?: string;
+  /** Of one that goes together with others as it is loaded: those it needs, and the words that its names of others are added to. */
+  needed?: string[];
+  bound?: Bound[];
+}
+
+/** A name of another image: of a version where it was linked with one, and the image's own where the program has none of it. */
+export interface Bound {
+  name: string;
+  weak?: boolean;
+  version?: string;
+  own?: number;
+  at: number[];
 }
 
 const kFormat = 1;
@@ -37,6 +57,11 @@ export function stop({ stop }: Image, memory: WebAssembly.Memory) {
 }
 export function isStopped({ stop }: Image, memory: WebAssembly.Memory): boolean {
   return stop !== undefined && Atomics.load(new Int32Array(memory.buffer), stop / 4) !== 0;
+}
+
+/** Has the program look, at the next turn of a loop, whether it was asked to end: one that keeps such requests for itself. */
+export function ask({ asked }: Image, memory: WebAssembly.Memory) {
+  if (asked !== undefined) Atomics.store(new Int32Array(memory.buffer), asked / 4, 1);
 }
 
 /** Whether it is a module that can be run here. */
@@ -85,7 +110,8 @@ function fuses(): boolean {
 /**
  * The functions a module is given: the kernel's own, called with nothing between, and for a name the
  * kernel does not have one that refuses. A module that cannot do without such a name is refused, unless
- * `lenient` says that the name will not be called or may answer "not supported".
+ * `lenient` says that the name will not be called or may answer "not supported". A name of the loader
+ * (`oki_...`) has no such answer.
  */
 export function namesFor(
   module: WebAssembly.Module,
@@ -106,7 +132,7 @@ export function namesFor(
     const answer = countsBytes.has(name) ? -kNotSupported : givesNumber.has(name) ? 0n : kNotSupported;
     names[name] = () => answer;
   }
-  if (missing.length && !lenient)
+  if (missing.some((name) => !lenient || name.startsWith("oki_")))
     throw new Error(`the program needs what is not provided here: ${missing.join(", ")}`);
   return names;
 }

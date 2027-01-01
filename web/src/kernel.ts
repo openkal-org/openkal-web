@@ -1,6 +1,8 @@
 // The kernel as one worker has it: an instance of its own over the memory all of them share, and the
 // port it asks (src/port.cpp).
 
+import type { Images } from "./images.ts";
+
 export interface KernelShare {
   module: WebAssembly.Module;
   memory: WebAssembly.Memory;
@@ -286,40 +288,46 @@ export class Kernel {
 
 /**
  * The program in a memory, for the worker that is to run it. The first puts the image in the memory, and those of other
- * tasks find it there. `room' is how deep this worker can go: see room.ts.
+ * tasks find it there. `deep' is how deep this worker can go: see room.ts; `isMain' says whether the task it has now is
+ * the program's main thread.
  */
 export function guestOf(
   module: WebAssembly.Module,
   memory: WebAssembly.Memory,
-  names: Record<string, Function>,
+  images: Images,
   isFirst: boolean,
   deeper: Function,
   deep: number,
+  isMain: WebAssembly.Global,
   thread: bigint,
 ): Guest {
   const room = new WebAssembly.Global({ value: "i32", mutable: true }, deep);
-  const instance = new WebAssembly.Instance(module, {
-    okbc: {
-      memory,
-      started: isFirst ? 0 : 1,
-      deeper: deeper as WebAssembly.ImportValue,
-      room,
-    },
-    kal: names as Record<string, WebAssembly.ImportValue>,
-  });
+  const shared = { memory, room, main: isMain, deeper: deeper as WebAssembly.ImportValue, reach: images.reach };
+  const instance = new WebAssembly.Instance(module, { okbc: { ...shared, started: isFirst ? 0 : 1 }, kal: images.given() as Record<string, WebAssembly.ImportValue> });
   // A call that is carried on needs so much in any worker, or it would be handed on again.
   const least = instance.exports["okbc.least"] as WebAssembly.Global | undefined;
   if (least) room.value = Math.max(room.value, least.value);
   const enter = instance.exports["okbc.enter"] as Function;
   const renew = instance.exports["okbc.renew"] as Function | undefined;
   const resume = instance.exports["okbc.continue"] as Function | undefined;
+  const register = instance.exports["okbc.thread"] as WebAssembly.Global | undefined;
+  // What the loader calls meanwhile runs in the task that asked it.
+  images.begun(instance.exports, shared, (address, first, second, stack) =>
+    enter(BigInt(address), BigInt(first), BigInt(second), BigInt(stack), register?.value ?? thread));
+  let begins = isFirst, isProgram = isFirst;
   return {
     memory,
-    enter: (address, first, second, stack) => enter(BigInt(address), first, second, BigInt(stack), thread),
-    thread: () => (instance.exports["okbc.thread"] as WebAssembly.Global | undefined)?.value ?? 0n,
+    enter(address, first, second, stack) {
+      if (begins) begins = false, images.begins(stack);
+      const given = enter(BigInt(address), first, second, BigInt(stack), thread);
+      images.returned(isProgram, address, given, stack);
+      return given;
+    },
+    thread: () => register?.value ?? 0n,
     resume: (call) => resume!(BigInt(call)),
     renew: renew && ((isFirst, next) => {
       thread = next;
+      begins = isProgram = isFirst;
       renew(Number(isFirst));
     }),
   };
