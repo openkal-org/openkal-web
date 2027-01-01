@@ -2,19 +2,26 @@
 namespace   = "mcpplibs"
 name        = "openkal-web"
 version     = "0.1.0"
-description = "openkal for a web page: programs translated to WebAssembly by okbc run in a page's workers, over files, streams and tasks kept in memory they share"
+description = "okal for a web page, as one WebAssembly module: programs translated by okbc run in the page's workers, over files, streams and tasks in memory they share"
 license     = "Apache-2.0"
 authors     = ["mcpplibs"]
 repo        = "https://github.com/openkal-org/openkal-web"
 
 [dependencies]
-mcpplibs.openkal = "0.27.7"
+mcpplibs.okal = { git = "https://github.com/openkal-org/okal", rev = "c4a76da4edcf139c94c36494bfc9fd5e0f6fb3af" }
 
 [build]
-sources = ["src/**/*.cppm", "src/**/*.cpp"]
+sources = ["src/*.cpp"]
 
-[targets.openkal-web]
-kind = "lib"
+[targets.kernel]
+kind = "bin"
+main = "src/kernel.cpp"
 
-[dev-dependencies]
-mcpplibs.mtest = "0.11.7"
+# The memory is shared by the workers, so atomics are in every object, the standard library's module
+# included. The module is instantiated by the page's own code (web/), not by Emscripten's.
+[target.'cfg(os = "emscripten")'.build]
+dialect_cxxflags = ["-sWASM_WORKERS", "-fno-exceptions", "-fno-rtti"]
+ldflags = [
+  "-sWASM_WORKERS", "-sIMPORTED_MEMORY", "-sALLOW_MEMORY_GROWTH", "-sMAXIMUM_MEMORY=1gb",
+  "-sSTACK_SIZE=262144", "--no-entry", "-Wl,--export-table", "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-Wl,--fatal-warnings",
+]

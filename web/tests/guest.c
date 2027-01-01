@@ -89,12 +89,13 @@ static Word count(Word times, Word unused) {
     CALL3(kal_task_wake, P(&turn), 8, 0);
     return 0;
 }
-/* Computes on without a call, for a second and some: well beyond what a program is given to leave. It is not without an end,
-   because WebKit does not stop it (docs/design.md, 6), and its memory would be lacking to the cases after. */
+/* Computes on without a call and without an end, with the check that okbc puts at the head of a loop (M-21). */
 static Word computes(Word a, Word b) {
     (void)a; (void)b;
-    for (int i = 0; i < 600000000; ++i) __atomic_fetch_add(&counted, 1, __ATOMIC_SEQ_CST);
-    return 0;
+    for (;;) {
+        if (*(volatile unsigned*)124) __builtin_trap();
+        __atomic_fetch_add(&counted, 1, __ATOMIC_SEQ_CST);
+    }
 }
 
 /* A call that is made elsewhere: what is called with, and what came of it. */

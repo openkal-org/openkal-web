@@ -23,8 +23,8 @@ jobs:
       matrix:
         include:
           # Each engine once: WebKit where it is the system's own, for on Linux its build takes a release's libraries.
-          - { name: linux, os: ubuntu-24.04, what: format types kernel carrier node firefox chromium }
-          # The carrier is made for the systems whose apps have a page. The kernel's own tests are run on Linux.
+          - { name: linux, os: ubuntu-24.04, what: format types carrier node firefox chromium }
+          # The carrier is made for the systems whose apps have a page.
           - { name: macos, os: macos-15, what: carrier node webkit ipad }
     steps:
       - uses: actions/checkout@v4

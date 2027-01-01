@@ -1,25 +1,27 @@
 // What the page, its worker (keeper.ts) and the workers of tasks (task.ts) say to each other.
 import type { KernelShare } from "../kernel.ts";
 
+/** A program as the worker of a task has it. A program that ended leaves its memory to a later one, so each has a number. */
 export interface ProgramShare {
   number: number;
-  module: WebAssembly.Module;
-  memory: WebAssembly.Memory;
-  /** Which one it is: a program that ended leaves its memory to a later one. */
   memoryNumber: number;
+  moduleNumber: number;
   lenient: boolean;
+  /** Said where the worker does not have an instance of the module over the memory. */
+  module?: WebAssembly.Module;
+  memory?: WebAssembly.Memory;
 }
 
 /** To a worker of tasks: what it has of its own, and then a task at a time. */
 export type ToTask =
   | { say: "kernel"; kernel: KernelShare; worker: number; stack: number; stackSize: number }
-  | { say: "measure" }
   | { say: "run"; program: ProgramShare; slot: number; thread: bigint; isFirst: boolean }
-  | { say: "carry on"; program: ProgramShare; slot: number; level: number };
+  | { say: "carry on"; program: ProgramShare; slot: number; level: number }
+  /** To clear parts of a program's memory, once nothing runs in it. */
+  | { say: "clear"; memoryNumber: number; parts: [begin: number, end: number][] };
 
 export type FromTask =
   | { say: "start"; program: number; slot: number }
-  | { say: "measured"; units: number }
   | { say: "output" }
   | { say: "deeper"; program: number; slot: number; level: number }
   | { say: "spawn"; program: number }
@@ -28,7 +30,9 @@ export type FromTask =
   | { say: "secret"; number: number }
   | { say: "copy"; program: number; from: number; thread: bigint }
   | { say: "ended"; program: number; status: number; terminated: number }
-  | { say: "left"; slot: number; failure?: string }
+  /** Its task is over; `isPlaced': it has an instance of the program's module over the memory. */
+  | { say: "left"; slot: number; failure?: string; isPlaced: boolean }
+  | { say: "cleared"; bytes: number }
   | { say: "broken"; failure: string };
 
 export interface ToStore {
@@ -37,6 +41,7 @@ export interface ToStore {
   stack: number;
   stackSize: number;
   volume: string;
+  from: string;
   capacity: number;
 }
 
@@ -64,16 +69,27 @@ export interface SecretAsked {
   bytes: Uint8Array<ArrayBuffer>;
 }
 
+/** The files of a volume as they were at one moment; when that was, in milliseconds since 1970. */
+export interface Snapshot {
+  name: string;
+  taken: number;
+}
+
 export type ToKeeper =
-  | { say: "begin"; module: WebAssembly.Module; kernelMemory: number; files?: number; reserve?: number; least: number;
-      lenient: boolean; trusted: string[]; translator?: string; network?: string; secrets: boolean; volume?: string; capacity: number }
+  /** All workers are ended as they are, and `left' is said. */
+  | { say: "leave" }
+  | { say: "begin"; stopped: Int32Array; module: WebAssembly.Module; kernelMemory: number; files?: number; reserve?: number; least: number;
+      lenient: boolean; trusted: string[]; translator?: string; network?: string; secrets: boolean; volume?: string; from: string; capacity: number }
   | { say: "ask"; id: number; what: "call"; name: string; values: (number | string | Uint8Array)[] }
   | { say: "ask"; id: number; what: "read"; path: string }
   | { say: "ask"; id: number; what: "run"; program: ProgramAsked }
-  | { say: "ask"; id: number; what: "opened" | "save" | "finish" }
+  | { say: "ask"; id: number; what: "opened" | "save" | "snapshots" | "finish" }
   | { say: "tell"; name: string; values: (number | string | Uint8Array)[] };
 
 export type FromKeeper =
+  | { say: "left" }
+  /** There is little memory: what the page has as garbage is to be collected. */
+  | { say: "collect" }
   | { say: "noted"; text: string }
   | { say: "translating"; name: string; percent: number }
   | { say: "answer"; id: number; value?: unknown; error?: string }

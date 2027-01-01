@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Builds what is here and checks it: tools/check.sh [format] [types] [kernel] [carrier] [node] [webkit] [firefox] [chromium] [ipad]
+# Builds what is here and checks it: tools/check.sh [format] [types] [carrier] [node] [webkit] [firefox] [chromium] [ipad]
 # Without a word it does all of them but the last, which needs a Mac with Xcode. The tools are those of xlings.toml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 here=$PWD
-asked=" ${*:-format types kernel carrier node webkit firefox chromium} "
+asked=" ${*:-format types carrier node webkit firefox chromium} "
 wants() { [[ $asked == *" $1 "* ]]; }
 
 if wants format; then
@@ -14,15 +14,14 @@ if wants types; then
   tsc -p web
   (cd examples/terminal && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && tsc -p .)
 fi
-if wants kernel; then mcpp test; fi
 if wants carrier; then (cd modules/carrier && mcpp test); fi
 
 if wants node || wants webkit || wants firefox || wants chromium || wants ipad; then
-  (cd apps/kernel && mcpp build --target wasm32-emscripten --profile release)
+  mcpp build --target wasm32-emscripten --profile release
   (cd apps/serve && mcpp build --profile release)
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  export KERNEL=$here/apps/kernel/target/wasm32-emscripten/release/bin/kernel.wasm
+  export KERNEL=$here/target/wasm32-emscripten/release/bin/kernel.wasm
   export GUEST=$work/guest.wasm RANDOM_GUEST=$work/random.wasm
   SERVE=$(find "$here"/apps/serve/target/*/release/bin -name 'openkal-web-serve*' -type f | head -1)
   ESBUILD=$(command -v esbuild)
@@ -45,8 +44,12 @@ if wants ipad; then
   xcrun simctl list devices available | grep -B 100 "$device" | grep -E '^-- iOS|'"$device" | tail -2
   xcrun simctl bootstatus "$device" -b > /dev/null
   # Safari's first start takes longer there than `openurl' waits: it is started by a page nobody serves.
-  for attempt in 1 2 3 4 5; do if xcrun simctl openurl "$device" http://localhost/; then break; fi; sleep 10; done
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do if xcrun simctl openurl "$device" http://localhost/; then break; fi; sleep 10; done
   # What the machines of a page had of memory comes back late there, so the cases are shared by several pages.
-  PAGES=4 node web/tests/browser.ts -- bash -c 'xcrun simctl openurl "$0" "$1" && exec sleep 600' "$device"
+  if ! PAGES=4 node web/tests/browser.ts -- bash -c 'xcrun simctl openurl "$0" "$1" && exec sleep 600' "$device"; then
+    sleep 10  # the system writes its reports of what crashed
+    find "$HOME/Library/Logs/DiagnosticReports" -name '*.ips' -newer "$work/guest.wasm" -exec node web/tests/crash.ts {} +
+    exit 1
+  fi
   xcrun simctl shutdown "$device"
 fi

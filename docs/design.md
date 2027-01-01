@@ -10,7 +10,7 @@ The whole consists of three parts:
 
 | part | what | where |
 |---|---|---|
-| kernel | the functions, and all that programs share | C++ modules, `src/`: `files/`, `process/`, `stream/`, `host/` for what it asks of where it runs, and beside them what those share; its C names in `modules/names`; as one module in `apps/kernel` |
+| kernel | the functions, and all that programs share | [okal](https://github.com/openkal-org/okal), a kernel in C++ that is the same in a page as in a machine of its own. In `src/` is what it asks of a page, and what the page asks of it, as one module |
 | runner | workers, memories, the keyboard and the screen, storage and network of the browser | TypeScript, `web/src`: what a page uses, and in `workers/` what runs in its workers |
 | carrier | the page's files, and sockets for a page that is given one ([what it says](spec/carrier.md)) | a C++ library for an app or a server, `modules/carrier`; a program over it, `apps/serve` |
 
@@ -49,15 +49,21 @@ every call, and is a queue in front of everything.
   module and begins it. Compiled modules are kept by the file they came from, as it was and by whatever name, those used last up to
   192 MiB of them: an engine holds two and a half bytes for each byte of a module.
 - What can be started is a module of okbc, an aarch64 image, an okb, which is entered by the image it is started as, and a
-  script. An image needs a module that okbc made of it: the user's own, found by the image's digest in
-  `$OKBC_CACHE` or `<user cache>/okbc/translated`; or one that a signed okb brings, where the page trusts who signed it.
-  Where there is none and the page has okbc among its files, okbc is run to make one, and the start waits for it.
+  script. An image needs a module that okbc made of it: one that a signed okb brings, where the page trusts who signed it;
+  the user's own, in `$OKBC_CACHE` or `<user cache>/okbc/translated`; or one that came with the system, in
+  `/usr/lib/okbc/translated`. It is found by the name okbc gives it (`okbc --key`), the highest number of a translation
+  first, and one that cannot be compiled is as none. Where there is none and the page has okbc among its files, okbc is
+  run to make one, and the start waits for it. The user's own take 1 GiB at most: those used least recently make room.
 - Packages of openkal name their programs by a runner and a
   [launch record](https://github.com/openkal-org/openkal-image/blob/main/docs/names.md) beside the name. No runner is needed
   here, and one is a program of another system: a name whose file is one is started as its record says, with the arguments
   and variables it states.
-- A program that ended leaves its other tasks to leave by their next call. A task that computes on without one is
-  terminated after 300 ms; WebKit does not end it then (6).
+- A program that ended leaves its other tasks to leave by their next call or at the next turn of a loop: the keeper writes
+  the word of its memory at which a module of okbc looks there. They are gone within a few ms, and the memory is the next
+  program's. To end the worker alone does not stop it everywhere: a worker of WebKit's computes on in WebAssembly for as
+  long as the process of the page lives, with its memory and a processor, and after the page is loaded again; Chromium
+  stops it after two seconds. So a page that is left waits until its programs were stopped, for 100 ms at most. A module
+  that does not look is ended with its worker after 300 ms (6).
 - **A call that has no more stack is carried on by another worker.** An engine gives a worker's thread a stack of its own
   size, and WebKit's on Apple's systems is 512 KB: 474 calls of a function with 24 values, where a page has 26,360. A
   module of okbc counts what it uses of the room it is given. Where a call has none left, another worker of the same task
@@ -67,10 +73,16 @@ every call, and is a queue in front of everything.
 - **Memories by what the engine has.** A shared memory reserves addresses for the largest size it may grow to. Engines of
   desktops give 4 GiB to each, to few at a time, and have the range back late; a program that is to be started waits for
   one. WebKit on iOS keeps all memories of a page in one range: of 16 GiB in its sources since April 2024, of 2 GiB before
-  (measured with an older iOS: 14 of 128 MiB, 3 of 512 MiB, none of 2 GiB). A worker that is ended after finds out how much
-  there is before the first program has any; what it held is back in 3 ms. It asks in pieces of 256 MiB: WebKit gives three
-  memories 4 GiB each, whatever they may grow to, and the others share a range, so that an iPhone has 16 GiB in four pieces
-  and 4.6 in those. Where that is less than 64 GiB the kernel has an
+  (measured with an older iOS: 14 of 128 MiB, 3 of 512 MiB, none of 2 GiB). How much is free is asked with
+  buffers that may grow and hold nothing: they take addresses from the same range, and the engine has them back as soon as
+  they are let go (60 of 1 GiB in 0.3 ms), where a memory's are its own until garbage is collected. WebKit gives three
+  memories 4 GiB each, whatever they may grow to, and the others share what is left, which is taken into account. It collects
+  the garbage of a thread where it refuses that thread a memory, and not where it refuses a buffer. So where little is free
+  the keeper asks for a memory that it will be refused, and has the page do the same: in a simulated iPad nothing was free any
+  more once the page had put 24 MB of files and another machine had begun, for as long as the page itself collected nothing. The bytes
+  of every `ArrayBuffer` lie in that range as well, and WebKit ends the page's process where it finds no room for what the
+  network brings (seen in a simulated iPad, in two of eight runs while the range was filled to measure it): an eighth, 256
+  MiB at most, is held for the engine whenever a memory is made. Where there is less than 64 GiB the kernel has an
   eighth, 512 MiB at most. Of the rest a program has a twelfth, or 256 MiB where that is less, or a thirty-second where that is more, and half of what
   is left at most; one with a large image has a quarter, or 1 GiB, or a sixth, or as much of it as there is; one that begins
   as a copy has the least there may be, for it begins another in a moment. What an ended
@@ -108,8 +120,9 @@ every call, and is a queue in front of everything.
 Directories and names are in memory. The bytes of a file are in parts of 64 KiB, which are in memory, in the store, or
 in both.
 
-The store is [one file](spec/volume.md) that one worker reads and writes, because the engines give a file to one worker
-alone. It is the simplest form that has the property the whole depends on: it is always the volume of one moment.
+The store is [one file](https://github.com/openkal-org/okal/blob/main/docs/spec/volume.md) that one worker reads and
+writes, because the engines give a file to one worker alone. It is the simplest form that has the property the whole
+depends on: it is always the volume of one moment.
 
 - **Changes go to new places.** Parts are written where nothing is, then a batch that names them, with a flush between.
   A cut leaves the batch valid or not, and the volume new or old.
@@ -119,6 +132,9 @@ alone. It is the simplest form that has the property the whole depends on: it is
   opened without reading them. The page gives a large file piece by piece, and the engine gets a module so. A file that
   is not all there yet has no name, and is no part of the volume when it is opened again.
 - **A miss does not stop others.** A task that needs a part lets the lock go and waits for it.
+- **The files can be gone back to as they were.** `takeSnapshot` gives a name to what there is, while programs run, and a
+  machine that is begun `from` it has that. It takes room only for what is changed later. With 5,000 files of 200 MB in
+  Node it takes 8 to 11 ms, and no more room; opening the volume takes as long with ten of them as with none.
 
 One file of the page's storage for each file of a program would leave the order of their changes to the engine, and
 opening a handle takes 0.1 ms (WebKit) to 14 ms (Firefox).
@@ -146,15 +162,14 @@ it. A page by itself has no store that others cannot read; without one `kal_secr
 | listening outside the page | a carrier opens no port |
 | flushes that outlast the loss of power | a page cannot know it |
 | two programs that write one mapped file | memories cannot be mapped into each other; the second is refused |
-| an end of what computes and calls nothing, in WebKit | it looks for the end of a worker where JavaScript runs, and not in WebAssembly: the program is over for all others, and its worker computes on, with its memory, until it calls or the page is closed |
+| an end, in WebKit, of a module of okbc's first translation that computes and calls nothing | it does not look for the word that stops it: the program is over for all others, and its worker computes on with its memory. Such modules are made anew where okbc is there |
 
 A program that links something that is not provided is refused before it begins. With `lenient` it is begun, and the
 function answers that it is not supported.
 
 ## 7. How it is held to openkal
 
-- The kernel is ordinary C++. Linked natively, with a host of threads and a file, it is an implementation of openkal
-  that openkal's conformance suite runs on.
+- The kernel has tests of its own, in okal, where openkal's conformance suite runs on it within one program of Linux.
 - The suite, built as an image, translated by okbc and run in a page, is the same suite over the whole.
 - The store is written to a medium that records every write. The volume is read again from the state after each of them,
   with what was not flushed present, absent, present in part, and torn; and work goes on over a volume that is cut off

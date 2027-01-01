@@ -5,6 +5,10 @@ export interface Image {
   base: number;
   end: number;
   entry: number;
+  /** The number of its translation; of the first it says none. */
+  translation?: number;
+  /** Where the word lies that stops the program as it computes. */
+  stop?: number;
   /** The names it asks for. */
   imports: string[];
   /** Those it can do without, and the words of the image that hold their addresses. */
@@ -25,6 +29,14 @@ export function imageOf(module: WebAssembly.Module): Image {
   const lacking = image.needs.filter((need) => !engineHas(need));
   if (lacking.length) throw new Error(`this engine does not have what the module needs: ${lacking.join(", ")}`);
   return image;
+}
+
+/** Has everything that computes in the memory of a program end within a turn of the loop it is in. WebKit does not end a worker before. */
+export function stop({ stop }: Image, memory: WebAssembly.Memory) {
+  if (stop !== undefined) Atomics.store(new Int32Array(memory.buffer), stop / 4, 1);
+}
+export function isStopped({ stop }: Image, memory: WebAssembly.Memory): boolean {
+  return stop !== undefined && Atomics.load(new Int32Array(memory.buffer), stop / 4) !== 0;
 }
 
 /** Whether it is a module that can be run here. */
@@ -78,15 +90,15 @@ function fuses(): boolean {
 export function namesFor(
   module: WebAssembly.Module,
   image: Image,
-  kernel: WebAssembly.Exports,
+  openkal: ReadonlyMap<string, Function>,
   lenient: boolean,
 ): Record<string, Function> {
   const names: Record<string, Function> = {};
   const missing: string[] = [];
   for (const { module: from, name } of WebAssembly.Module.imports(module)) {
     if (from !== "kal") continue;
-    const own = kernel[name];
-    if (typeof own === "function") {
+    const own = openkal.get(name);
+    if (own) {
       names[name] = own;
       continue;
     }
@@ -100,10 +112,10 @@ export function namesFor(
 }
 
 /** Tells the image, in the memory it was placed in, which of its weak names it does not have. */
-export function clearLacking(image: Image, kernel: WebAssembly.Exports, memory: WebAssembly.Memory) {
+export function clearLacking(image: Image, openkal: ReadonlyMap<string, Function>, memory: WebAssembly.Memory) {
   const view = new DataView(memory.buffer);
   for (const { name, at } of image.weak)
-    if (typeof kernel[name] !== "function") for (const word of at) view.setBigUint64(word, 0n, true);
+    if (!openkal.has(name)) for (const word of at) view.setBigUint64(word, 0n, true);
 }
 
 const kNotSupported = 7n;

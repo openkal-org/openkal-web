@@ -1,4 +1,5 @@
 // What the runner has to do, wherever it runs.
+import { againFile } from "./again.ts";
 import { archive } from "./archive.ts";
 import type { End, Machine, MachineOptions, ProgramOptions } from "../src/machine.ts";
 
@@ -79,6 +80,25 @@ export const cases: Record<string, Case> = {
     expect(end.status === 5 && !end.terminated, `status ${end.status}: ${end.failure}`);
     const next = await run(machine, guest, "hello");
     expect(next.status === 7, "and another runs after it");
+  },
+
+  "a program that is started again begins as new": async (machine, guest, expect) => {
+    await machine.putFile("/bin/again", await againFile(), { executable: true });
+    const once = async () => {
+      let output = "";
+      const program = await machine.run({ module: "/bin/again", output: (bytes) => void (output += text(bytes)) });
+      return `${(await program.ended).status} ${output}`;
+    };
+    const kNew = "7 first 3141 0 0\n";
+    for (let time = 1; time <= 8; ++time) {
+      const said = await once();
+      expect(said === kNew, `the ${time}th time it says ${said}`);
+    }
+    const atOnce = await Promise.all(Array.from({ length: 5 }, once));
+    expect(atOnce.every((said) => said === kNew), `five at once say ${atOnce}`);
+    // Another program in the memory it had, and then it again.
+    expect((await run(machine, guest, "hello")).status === 7, "another one runs between");
+    expect(await once() === kNew, "and after another one it is as new");
   },
 
   "a program whose code traps ends, and says why": async (machine, guest, expect) => {
@@ -173,9 +193,28 @@ export const cases: Record<string, Case> = {
     let why = "";
     await begin().catch((error) => void (why = error.message));
     expect(why.includes("not translated") && why.includes(digest), `without it: ${why}`);
-    await machine.putFile(`/home/one/.cache/okbc/translated/${digest}-wasm32-1`, guest);
+    await machine.putFile(`/home/one/.cache/okbc/translated/${digest}-wasm32-2`, guest);
     const end = await (await begin()).ended;
     expect(end.status === 7, `with it: ${JSON.stringify(end)}`);
+  },
+
+  "a translation that came with the system is used after the user's own, and a broken one is as none": async (machine, guest, expect) => {
+    const file = image("installed"), kInstalled = "/usr/lib/okbc/translated", kOwn = "/home/one/.cache/okbc/translated";
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", file)).toHex();
+    await machine.putFile("/bin/image", file, { executable: true });
+    const begin = () => machine.run({ module: "/bin/image", arguments: ["guest", "hello"], variables: { HOME: "/home/one" } })
+      .then(async (program) => (await program.ended).status, (error: Error) => error.message);
+    const is = async (path: string) => await machine.fileSize(path) !== undefined;
+    await machine.putFile(`${kInstalled}/${digest}-wasm32-1`, guest);
+    expect(String(await begin()).includes("not translated"), "one of the first translation cannot be stopped, and is none");
+    await machine.putFile(`${kInstalled}/${digest}-wasm32-10`, "cut off");
+    await machine.putFile(`${kOwn}/${digest}-wasm32-3`, guest.subarray(0, 100));
+    expect(String(await begin()).includes("not translated"), "broken ones are none");
+    expect(await is(`${kInstalled}/${digest}-wasm32-10`), "what came with the system is left as it is");
+    expect(!await is(`${kOwn}/${digest}-wasm32-3`), "the user's own is removed");
+    await machine.putFile(`${kInstalled}/${digest}-wasm32-9`, guest);
+    const status = await begin();
+    expect(status === 7, `${status}`);
   },
 
   "the programs of a unit end together, one that computes on too": async (machine, guest, expect) => {
@@ -236,6 +275,38 @@ export const cases: Record<string, Case> = {
     const found = text(await third.readFile("/saved"));
     expect(found === "before" || found === "after", `it found ${found}`);
     await third.close();
+  },
+
+  "the files are gone back to as they were": async (_, guest, expect, outside, another) => {
+    const options = { volume: `${outside.volumes}back-${Date.now()}` };
+    const refused = (what: Promise<unknown>) => what.then(() => "", (error) => String(error.message));
+    const first = another(options);
+    await first.putFile("/work/in.txt", "letters");
+    await first.takeSnapshot("before the change");
+    expect((await refused(first.takeSnapshot("before the change"))).includes("there already"), "a name is taken once");
+    const module = await WebAssembly.compile(guest);
+    const program = await first.run({ module, arguments: ["guest", "file"], directory: "/work" });
+    expect((await program.ended).status === 0, "it wrote its file");
+    await first.takeSnapshot("after it");
+    await first.close();
+    const second = another({ ...options, from: "before the change" });
+    await second.opened();
+    expect(await second.fileSize("/work/out.txt") === undefined, "what was written since is not there");
+    expect(text(await second.readFile("/work/in.txt")) === "letters", "and what was is");
+    const names = (await second.snapshots()).map(({ name }) => name).join();
+    expect(names === "before the change,after it", names);
+    second.abandon();
+    // It is the volume from then on, and what it was before is gone back to as well.
+    const third = another(options);
+    expect(await third.fileSize("/work/out.txt") === undefined, "it stays as it was");
+    await third.removeSnapshot("before the change");
+    await third.close();
+    const fourth = another({ ...options, from: "after it" });
+    expect(text(await fourth.readFile("/work/out.txt")) === "LETTERS", "the later one is there");
+    const [only, ...others] = await fourth.snapshots();
+    expect(!others.length && Math.abs(Date.now() - only.taken) < 60_000, "one is left, with its time");
+    await fourth.close();
+    expect((await refused(another({ ...options, from: "nowhere" }).opened())).includes("no snapshot nowhere"), "one that is not");
   },
 
   "a volume that is open is not opened twice": async (_, guest, expect, outside, another) => {
@@ -328,7 +399,7 @@ export const cases: Record<string, Case> = {
     };
     await machine.putFile("/bin/one", await archive(members), { executable: true });
     await machine.putFile("/bin/tool.okb", await archive(members, true), { executable: true });
-    await machine.putFile(`/cache/${await digest(tool)}-wasm32-1`, guest);
+    await machine.putFile(`/cache/${await digest(tool)}-wasm32-2`, guest);
     const begin = (module: string) => machine.run({ module, arguments: [module, "hello"], variables: { OKBC_CACHE: "/cache" } });
     let why = "";
     await begin("/bin/one").catch((error) => void (why = error.message));
@@ -371,8 +442,8 @@ export const cases: Record<string, Case> = {
     const both = await Promise.all([begin("/bin/image"), begin("/bin/image")]);
     expect(both.join() === "7,7", both.join());
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", image("or so"))).toHex();
-    expect((await machine.readFile(`/cache/${digest}-wasm32-1`)).length === guest.length, "it is kept");
-    expect(await machine.readFile(`/cache/${digest}-wasm32-1.image`).then(() => false, () => true), "nothing else is");
+    expect((await machine.readFile(`/cache/${digest}-wasm32-2`)).length === guest.length, "it is kept");
+    expect(await machine.readFile(`/cache/${digest}-wasm32-2.image`).then(() => false, () => true), "nothing else is");
     await machine.putFile("/bin/other", image("not to be"), { executable: true });
     const why = String(await begin("/bin/other"));
     expect(why.includes("could not be translated: this one is not to be translated"), why);

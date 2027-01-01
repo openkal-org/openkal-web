@@ -10,6 +10,13 @@ const kWhole = 65536; // 4 GiB
 const kMiB = 16;
 const kStep = 128 * kMiB;
 const kKernels = 512 * kMiB;
+/**
+ * Left to the engine, at most, where memories share a range: WebKit has the bytes of every `ArrayBuffer' in the same one, and
+ * ends the page's process where it finds no room for what came from the network.
+ */
+const kEngines = 256 * kMiB;
+/** WebKit gives so many memories 4 GiB each, whatever they may grow to. */
+const kLargest = 3;
 /** What a program may grow to at least, where nothing else is said (`MachineOptions.least'). */
 export const kLeast = 384 * kMiB * kUnit;
 
@@ -31,55 +38,98 @@ export const kPassing: Kind = { part: 0, enough: 0, ofMuch: 0 };
 
 /** For so many ms what others had may be on its way back to the engine. */
 const kPatience = 1000;
-/** And so many where no program has any: what there is was there when it was measured, and only the measure had it since. */
-const kMeasured = 5000;
+/** And so many where nothing runs yet: a page that is loaded again, or begins another machine, waits for what the one before had. */
+const kFirst = 10_000;
 
 /** From where to where a memory was written to. */
 export type Part = [begin: number, end: number];
 
-function reserve(initial: number, most: number): WebAssembly.Memory | undefined {
-  try {
-    return new WebAssembly.Memory({ initial, maximum: most, shared: true });
-  } catch {
-    return undefined;
-  }
+/**
+ * What an engine gives. WebKit collects the garbage of a page where it refuses a memory, and only there: a memory that nobody
+ * has any more is its own for as long as buffers alone are refused.
+ */
+export interface Engine {
+  /** One that may grow to `most'. */
+  memory(initial: number, most: number): WebAssembly.Memory | undefined;
+  /**
+   * Addresses that nothing lies at. An engine in which memories share a range takes them from there as it does a memory's, and
+   * has them back as soon as they are let go.
+   */
+  hold(units: number): Held | undefined;
+  /** Is asked for more than so much, which is all there is, and refuses; what this thread has as garbage goes. */
+  refuse(units: number): void;
+}
+export interface Held {
+  letGo(): void;
 }
 
+const kEngine: Engine = {
+  memory(initial, most) {
+    try {
+      return new WebAssembly.Memory({ initial, maximum: most, shared: true });
+    } catch {
+      return undefined;
+    }
+  },
+  hold(units) {
+    try {
+      const held = new ArrayBuffer(0, { maxByteLength: units * kUnit });
+      return { letGo: () => void held.transferToFixedLength(0) };
+    } catch {
+      return undefined;
+    }
+  },
+  refuse(units) {
+    // What is given after all is garbage at once, and goes as the next is refused.
+    this.memory(1, units + kStep);
+  },
+};
+
+/** Where less is free somebody may have what nobody needs. */
+const kLittle = 1024 * kMiB;
 /** So much is enough for every program to have the most: nobody has to share. */
 const kEnough = 16 * kWhole;
 
-/** About what most programs may grow to; and for so many of them there is enough. */
-const kUsual = 256 * kMiB, kMany = 64 * kUsual;
+/** What is free at this moment for all memories together, to the next 128 MiB; no more than is enough. */
+function thereIs(engine: Engine): number {
+  const all: Held[] = [];
+  let free = 0;
+  for (let units = kWhole; units >= kStep && free < kEnough; ) {
+    const one = engine.hold(units);
+    if (!one) {
+      units /= 2;
+      continue;
+    }
+    all.push(one);
+    free += units;
+  }
+  for (const held of all) held.letGo();
+  return free;
+}
 
 /**
- * What there is for all memories together, to the next 128 MiB; no more than is enough. It is asked for in pieces a program
- * has: WebKit gives a few memories 4 GiB each, whatever they may grow to, and the others share a range. An iPhone so has
- * 16 GiB for four of them, and not 5 GiB for twenty. It holds all of it to find out, so the worker that asks is to be
- * ended after.
+ * WebKit collects the garbage of a thread where it refuses that thread a memory, and nowhere else by itself. So where little is
+ * free more is asked for than there is; and the page does so too, which has of its files what it read and put.
  */
-export function thereIs(): number {
-  const held: WebAssembly.Memory[] = [];
-  let all = 0;
-  const has = (units: number) => {
-    const memory = reserve(1, units);
-    if (!memory) return false;
-    held.push(memory);
-    all += units;
-    return true;
-  };
-  while (all < kMany && has(kUsual));
-  if (all < kMany) has(kStep);
-  else for (let units = kWhole; units >= kStep && all < kEnough; ) if (!has(units)) units -= kStep;
-  return all;
+export function collect(engine: Engine = kEngine) {
+  const free = thereIs(engine);
+  if (free < kLittle) engine.refuse(free);
+}
+
+/** What memories may grow to together where so much is free, without what the largest take for nothing. */
+function usable(free: number): number {
+  return free - Math.min(kLargest, Math.floor(free / kWhole)) * (kWhole - 256 * kMiB);
 }
 
 export class Memories {
   /** What all may reserve together; undefined as long as each had as much as it asked for. */
   #total: number | undefined;
-  /** What there was at the beginning. */
-  readonly #first: number | undefined;
-  /** What they may reserve even where the engine has more. */
+  /** What was said that they may reserve. */
   readonly #limit: number;
+  readonly #engine: Engine;
+  /** The engine's own part of what there is, where memories share a range. */
+  #engines = 0;
+  #isShared = false;
   readonly #least: number;
   readonly #most = new WeakMap<WebAssembly.Memory, number>();
   readonly #numbers = new WeakMap<WebAssembly.Memory, number>();
@@ -93,27 +143,50 @@ export class Memories {
   readonly #spare: WebAssembly.Memory[] = [];
   readonly #held = new WeakMap<WebAssembly.Memory, number>();
   readonly #holes = new WeakMap<WebAssembly.Memory, Part[]>();
+  /** Settled as one is kept for the next program. */
+  #kept = Promise.withResolvers<void>();
+  #suits: (memory: WebAssembly.Memory) => boolean = () => false;
 
   /** Told of each that is not used again: the engine has its range back once nobody holds it. */
   readonly #dropped: (memory: WebAssembly.Memory) => void;
-
-  private constructor(dropped: (memory: WebAssembly.Memory) => void, least: number, total?: number, limit = Infinity) {
-    this.#dropped = dropped;
-    this.#least = Math.ceil(least / kUnit);
-    this.#total = this.#first = total;
-    this.#limit = limit;
-  }
+  /** Asked to have the page collect its garbage. */
+  readonly #short: () => void;
 
   /**
-   * `least' is what a program may grow to at least, in bytes, or it is not begun. `total' is what all may reserve
-   * together, where that is known; otherwise `measure' asks a worker (`thereIs'). It is known before the first program has
-   * its memory, for that one would have what a later one needs.
+   * `least' is what a program may grow to at least, in bytes, or it is not begun. `total' is what all may reserve together,
+   * where somebody says it; otherwise it is what the engine has free (`thereIs'), if that is not enough for everybody.
    */
-  static async of(least: number, total: number | undefined, measure: () => Promise<number>,
-                  dropped: (memory: WebAssembly.Memory) => void): Promise<Memories> {
-    if (total !== undefined) return new Memories(dropped, least, Math.floor(total / kUnit), Math.floor(total / kUnit));
-    const all = await measure();
-    return new Memories(dropped, least, all < kEnough ? all : undefined);
+  constructor(least: number, total: number | undefined, dropped: (memory: WebAssembly.Memory) => void, short: () => void, engine = kEngine) {
+    this.#dropped = dropped;
+    this.#short = short;
+    this.#engine = engine;
+    this.#least = Math.ceil(least / kUnit);
+    this.#limit = total === undefined ? Infinity : Math.floor(total / kUnit);
+    if (total !== undefined) this.#total = this.#limit;
+    else if (thereIs(engine) < kEnough) this.#isShared = true, this.#look();
+  }
+
+  /** There may be more than before: what a page had before this one comes back late. */
+  #look() {
+    if (!this.#isShared) return;
+    const free = thereIs(this.#engine);
+    this.#engines = Math.max(this.#engines, Math.min(kEngines, Math.ceil(free / 8)));
+    this.#total = Math.max(this.#total ?? 0, this.#reserved + usable(free) - this.#engines);
+  }
+
+  #collect() {
+    collect(this.#engine);
+    this.#short();
+  }
+
+  /** A new one, where that leaves the engine its part: nobody else takes that while it is held here. */
+  #reserve(initial: number, units: number): WebAssembly.Memory | undefined {
+    if (!this.#isShared) return this.#engine.memory(initial, units);
+    // Asked for in any case: if it is refused, the engine has back what nobody has any more.
+    const before = this.#engine.hold(this.#engines), memory = this.#engine.memory(initial, units);
+    const engines = before ?? this.#engine.hold(this.#engines);
+    engines?.letGo();
+    return engines && memory;
   }
 
   #made(memory: WebAssembly.Memory, units: number): WebAssembly.Memory {
@@ -133,14 +206,16 @@ export class Memories {
    */
   async kernels(most: number): Promise<WebAssembly.Memory> {
     const wanted = Math.ceil(most / kUnit);
+    // Others that had nearly all of it are over, as a rule, and the engine has theirs back once it is made to look.
+    if (this.#isShared && thereIs(this.#engine) < kWhole) this.#collect(), this.#look();
     let units = this.#total === undefined ? wanted : Math.min(wanted, kKernels, Math.max(kStep, Math.floor(this.#total / 8)));
     for (const begun = Date.now(); ; await new Promise((resolve) => setTimeout(resolve, 20))) {
-      const memory = reserve(units, units);
+      const memory = this.#reserve(units, units);
       if (memory) {
         this.#kernel = units;
         return this.#made(memory, units);
       }
-      if (Date.now() - begun < kPatience) continue;
+      if (Date.now() - begun < (units > kStep ? kPatience : kFirst)) continue;
       if (units <= kStep) throw new NoMemory("there is no memory for the kernel");
       units = Math.max(kStep, Math.ceil(units / 2));
     }
@@ -159,15 +234,18 @@ export class Memories {
   /**
    * One of `end' bytes at least, that may grow to `most' bytes; where all have to share, to what its kind has. The parts
    * are of the whole, so that a memory suits the next program of its kind. A small program has no more than half of what is
-   * left, for more are to come; a large one may take all of it.
+   * left, for more are to come; a large one may take all of it. Of those that wait one that `suits' goes first.
    */
-  async make(end: number, most: number, kind: Kind): Promise<WebAssembly.Memory> {
+  async make(end: number, most: number, kind: Kind, suits: (memory: WebAssembly.Memory) => boolean = () => false): Promise<WebAssembly.Memory> {
+    this.#suits = suits;
     const initial = Math.ceil(end / kUnit), wanted = Math.min(kWhole, Math.ceil(most / kUnit));
     if (wanted < initial) throw this.#none(initial);
     const least = Math.min(wanted, Math.max(initial, this.#least));
     const kMoment = 50;
+    let isAsked = false;
     // Where a program just ended, or a range is on its way back to the engine, there is one in a moment.
-    for (let begun = Date.now(); ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+    for (let begun = Date.now(); ; await Promise.race([this.#kept.promise, new Promise((resolve) => setTimeout(resolve, 20))])) {
+      this.#look();
       const given = this.#given(wanted, least, kind);
       // One of a large program's is the last that a small one takes: the next large one would find none.
       const enough = kind === kLarge ? given : Math.max(least, Math.ceil(given / 2));
@@ -175,8 +253,9 @@ export class Memories {
         this.#again(initial, enough, given) ?? this.#again(initial, given);
       if (memory) return memory;
       const isReturning = this.#returning || (this.#total !== undefined && this.#reserved + given <= this.#limit);
-      const isFirst = this.#total !== undefined && this.#reserved === this.#kernel && this.#kernel + given <= this.#total;
-      if (Date.now() - begun <= (isFirst ? kMeasured : isReturning ? kPatience : kMoment)) continue;
+      const waited = Date.now() - begun;
+      if (!isAsked && this.#isShared) isAsked = true, this.#collect();
+      if (waited <= (isReturning ? kPatience : kMoment)) continue;
       // The largest there is, then: made anew, or left by another.
       for (let units = given; units > least; ) {
         units = Math.max(least, units - Math.ceil(given / 8));
@@ -186,6 +265,7 @@ export class Memories {
         this.#total ??= this.#reserved;
         return smaller;
       }
+      if (this.#total !== undefined && this.#reserved === this.#kernel && waited < kFirst) continue;
       if (!this.#spare.length) {
         // The engine has less than it seemed to have: from now on the parts are of that.
         if (this.#total !== undefined) this.#total = Math.min(this.#total, this.#reserved);
@@ -203,7 +283,7 @@ export class Memories {
   #none(units: number): NoMemory {
     const mib = (units: number) => Math.round(units / kMiB);
     return new NoMemory(`there is no memory for the program: it needs ${mib(units)} MiB, ${mib(this.#reserved)} are taken` +
-      `${this.#first === undefined ? "" : ` of ${mib(this.#first)}`}, ${mib(this.#returning)} are not back yet`);
+      `${this.#total === undefined ? "" : ` of ${mib(this.#total)}`}, ${mib(this.#returning)} are not back yet`);
   }
 
   /** How far the next one is to grow. */
@@ -216,7 +296,7 @@ export class Memories {
   }
 
   #fresh(initial: number, units: number): WebAssembly.Memory | undefined {
-    const memory = this.#reserved + units <= this.#limit ? reserve(initial, units) : undefined;
+    const memory = this.#reserved + units <= this.#limit ? this.#reserve(initial, units) : undefined;
     if (!memory) return undefined;
     this.#made(memory, units);
     // There is more than one that was refused before had told.
@@ -224,9 +304,9 @@ export class Memories {
     return memory;
   }
 
-  /** The smallest that waits and may grow to `units', but not to more than `most'. */
+  /** The smallest that waits and may grow to `units', but not to more than `most'; before it one that suits. */
   #again(initial: number, units: number, most = Infinity): WebAssembly.Memory | undefined {
-    this.#spare.sort((one, other) => this.#most.get(one)! - this.#most.get(other)!);
+    this.#spare.sort((one, other) => Number(this.#suits(other)) - Number(this.#suits(one)) || this.#most.get(one)! - this.#most.get(other)!);
     for (let at = 0; at < this.#spare.length; ++at) {
       const memory = this.#spare[at], lacks = initial - memory.buffer.byteLength / kUnit;
       if (this.#most.get(memory)! < units || this.#most.get(memory)! > most) continue;
@@ -254,31 +334,40 @@ export class Memories {
   }
 
   /**
-   * Takes one back for the next program, cleared but for large parts in which nothing was given out; false where it is
-   * not kept. Where all have to share, more of them are: what is dropped comes back to the engine when it pleases.
+   * What is to be cleared before the next program has it, by the parts that were written to. Large ones between them, in which
+   * nothing was given out, are left as they are (`holes').
    */
-  keep(memory: WebAssembly.Memory, written: Part[]): boolean {
-    const kHole = 8 * kMiB * kUnit, isShared = this.#total !== undefined, mostSpare = isShared ? 8 : 4;
-    const mostHeld = Math.min(512 * kMiB, isShared ? Math.max(48 * kMiB, this.#total! * kLarge.part) : 48 * kMiB) * kUnit;
-    const holes: Part[] = [], bytes = new Uint8Array(memory.buffer);
-    let at = 0;
-    for (const [begin, end] of [...written, [bytes.length, bytes.length] as Part]) {
-      if (begin - at >= kHole) holes.push([at, begin]);
+  toClear(memory: WebAssembly.Memory, written: Part[]): Part[] {
+    const kHole = 8 * kMiB * kUnit, size = memory.buffer.byteLength, parts: Part[] = [], holes: Part[] = [];
+    let at = 0, from = 0;
+    for (const [begin, end] of [...written, [size, size] as Part]) {
+      if (begin - at >= kHole) {
+        if (at > from) parts.push([from, at]);
+        holes.push([at, begin]);
+        from = begin;
+      }
       at = end;
     }
-    const size = holes.reduce((all, [begin, end]) => all - (end - begin), bytes.length);
-    const held = Math.max(size, this.#held.get(memory) ?? 0);
+    if (size > from) parts.push([from, size]);
+    this.#holes.set(memory, holes);
+    return parts;
+  }
+
+  /**
+   * Takes one back for the next program, once it was cleared; false where it is not kept. `bytes' were written to, which
+   * the engine holds. Where all have to share, more are kept: what is dropped comes back to the engine when it pleases.
+   */
+  keep(memory: WebAssembly.Memory, bytes: number): boolean {
+    const isShared = this.#total !== undefined, mostSpare = isShared ? 8 : 4;
+    const mostHeld = Math.min(512 * kMiB, isShared ? Math.max(48 * kMiB, this.#total! * kLarge.part) : 48 * kMiB) * kUnit;
+    const held = Math.max(bytes, this.#held.get(memory) ?? 0);
     if (this.#spare.length >= mostSpare) return false;
     if (this.#spare.reduce((all, spare) => all + (this.#held.get(spare) ?? 0), held) > mostHeld) return false;
-    at = 0;
-    for (const [begin, end] of [...holes, [bytes.length, bytes.length]]) {
-      bytes.fill(0, at, begin);
-      at = end;
-    }
-    this.#holes.set(memory, holes);
     this.#held.set(memory, held);
     this.#spare.push(memory);
     this.#returning -= this.#most.get(memory)!;
+    this.#kept.resolve();
+    this.#kept = Promise.withResolvers<void>();
     return true;
   }
 

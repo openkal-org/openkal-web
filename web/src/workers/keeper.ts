@@ -1,48 +1,56 @@
 // The page's worker: it has the kernel, makes the workers tasks run in and takes them away, and passes on
 // what the page asks and is told. It never waits, so that it can always be asked.
-import { maker, spawn, type Port } from "./agent.ts";
-import { imageOf, isImage, namesFor } from "../image.ts";
+import { endAll, maker, spawn, type Made } from "./agent.ts";
+import { imageOf, isImage, namesFor, stop, type Image } from "../image.ts";
 import { kLarge, kPassing, kSmall, Memories, NoMemory, type Part } from "../memories.ts";
 import { Network } from "../network.ts";
 import { digestOf, entered, type Readable } from "../okb.ts";
 import { Kernel, type KernelShare } from "../kernel.ts";
 import { refusal } from "../refusal.ts";
+import { kPage, sweeper } from "../sweep.ts";
+import { Translations } from "../translations.ts";
 import type {
-  FromKeeper, FromStore, FromTask, ProgramAsked, ProgramShare, ToKeeper, ToStore, ToTask,
+  FromKeeper, FromStore, FromTask, ProgramAsked, Snapshot, ToKeeper, ToStore, ToTask,
 } from "./messages.ts";
 
 interface TaskWorker {
-  port: Port;
+  port: Made;
   /** Its own in the kernel's memory. */
   stack: number;
   slot: number;
   program: number;
-  /** Memories of programs it ran: an engine has them for as long as this worker has not collected them. */
-  seen: Set<WebAssembly.Memory>;
+  /**
+   * Memories of programs it ran, and the module it has an instance of over each: an engine has them for as long as this worker
+   * has not collected them.
+   */
+  has: Map<WebAssembly.Memory, number>;
+  /** The memory it clears. */
+  clears?: WebAssembly.Memory;
   /** It is ended once its task is over, and not kept for the next. */
   ends: boolean;
 }
 
 interface Program {
-  share: ProgramShare;
+  module: WebAssembly.Module;
+  memory: WebAssembly.Memory;
+  image: Image;
   tasks: Set<TaskWorker>;
   failure?: string;
+  /** It is over, and its tasks are leaving. */
+  end?: { status: number; terminated: number; late: ReturnType<typeof setTimeout> };
 }
 
 const page = maker();
 const say = (message: FromKeeper, transfer?: Transferable[]) => page.post(message, transfer);
 
 const kTaskStack = 262144;
-const kIdle = 4; // workers that are kept for the next task
+const kIdle = 6; // workers that are kept for the next task
 const kPatience = 300; // ms a task has to leave after its program is over
 // openkal's `kal_err_no_memory' and `kal_err_not_program'
 const kNoMemory = 4, kNotSupported = 7, kNotProgram = 14;
 
 /** An image that okbc did not write a module from. To whoever started it this is not that it is no program: a shell reads that as a script. */
 class NotTranslated extends Error {}
-
-/** How images are translated now. One that was translated another way is not used. */
-const kTranslation = "wasm32-1";
 
 let kernel: Kernel;
 let memories: Memories;
@@ -51,6 +59,7 @@ let lenient = false;
 let trusted: string[] = [];
 /** Where okbc is among the files, for images that no module was made of yet. */
 let translator: string | undefined;
+let translations: Translations;
 let network: Network | undefined;
 const programs = new Map<number, Program>();
 /**
@@ -59,14 +68,22 @@ const programs = new Map<number, Program>();
  */
 const modules = new Map<string, { module: Promise<WebAssembly.Module>; size: number }>();
 const kModules = 192 << 20;
+/** Tells a module from the others, in every worker; and which one a memory had last. */
+const numbers = new WeakMap<WebAssembly.Module, number>();
+const hadLast = new WeakMap<WebAssembly.Memory, number>();
+let moduleCount = 0;
 const idle: TaskWorker[] = [];
 let workers = 0;
+/** Where the page looks whether the programs were stopped, as it leaves. */
+let programsStopped: Int32Array | undefined;
+/** No worker is made any more. */
+let isLeaving = false;
 
 const toTask = (worker: TaskWorker, message: ToTask) => worker.port.post(message);
 
 function newWorker(): TaskWorker {
   const stack = kernel.exports.page_take(kTaskStack) >>> 0;
-  const worker: TaskWorker = { port: spawn("task"), stack, slot: 0, program: 0, seen: new Set(), ends: false };
+  const worker: TaskWorker = { port: spawn("task"), stack, slot: 0, program: 0, has: new Map(), ends: false };
   worker.port.listen(
     (message: FromTask) => heard(worker, message),
     (error) => gone(worker, String(error)),
@@ -80,20 +97,38 @@ function newWorker(): TaskWorker {
 /** A worker that is not needed any more. One that is stopped as it runs may go on for a moment, on its stack. */
 function endWorker(worker: TaskWorker, isRunning = false) {
   const kMoment = 10_000;
-  worker.port.end();
-  setTimeout(() => kernel.exports.page_give_back(worker.stack), isRunning ? kMoment : 0);
+  void worker.port.end().then(() => setTimeout(() => kernel.exports.page_give_back(worker.stack), isRunning ? kMoment : 0));
 }
 
 function start(number: number, slot: number, { level = 0, thread = 0n, isFirst = false } = {}) {
   const program = programs.get(number);
+  if (isLeaving) return;
   if (!program) return kernel.exports.page_retire(slot);
-  const worker = idle.pop() ?? newWorker();
+  const { module, memory } = program, moduleNumber = numberOf(module);
+  // One that has an instance of it over this memory needs no other.
+  const suits = idle.findIndex(({ has }) => has.get(memory) === moduleNumber);
+  const worker = suits < 0 ? idle.shift() ?? newWorker() : idle.splice(suits, 1)[0];
   worker.slot = slot;
   worker.program = number;
   program.tasks.add(worker);
-  worker.seen.add(program.share.memory);
-  toTask(worker, level ? { say: "carry on", program: program.share, slot, level }
-                       : { say: "run", program: program.share, slot, thread, isFirst });
+  const share = {
+    number, moduleNumber, memoryNumber: memories.numberOf(memory), lenient,
+    ...(worker.has.get(memory) === moduleNumber ? {} : { module, memory }),
+  };
+  worker.has.set(memory, moduleNumber);
+  toTask(worker, level ? { say: "carry on", program: share, slot, level } : { say: "run", program: share, slot, thread, isFirst });
+}
+
+function numberOf(module: WebAssembly.Module): number {
+  if (!numbers.has(module)) numbers.set(module, ++moduleCount);
+  return numbers.get(module)!;
+}
+
+/** It has nothing to do. Those that had nothing to do for longest are ended where there are too many. */
+function rests(worker: TaskWorker) {
+  if (worker.ends) return endWorker(worker);
+  idle.push(worker);
+  if (idle.length > kIdle) endWorker(idle.shift()!);
 }
 
 const kSome = 65536;
@@ -142,9 +177,21 @@ function heard(worker: TaskWorker, message: FromTask) {
     case "left": {
       const program = programs.get(worker.program);
       if (program && message.failure) program.failure ??= message.failure;
+      const number = worker.program;
+      if (program && !message.isPlaced) worker.has.set(program.memory, 0);
       left(worker);
-      if (idle.length < kIdle && !worker.ends) idle.push(worker);
-      else endWorker(worker);
+      rests(worker);
+      if (program?.end && !program.tasks.size) finish(number, program);
+      return;
+    }
+    case "cleared": {
+      const memory = worker.clears!;
+      worker.clears = undefined;
+      if (!memories.keep(memory, message.bytes)) {
+        worker.ends = true;
+        memories.drop(memory);
+      }
+      rests(worker);
     }
   }
 }
@@ -159,6 +206,7 @@ function left(worker: TaskWorker) {
 function gone(worker: TaskWorker, failure?: string) {
   const program = programs.get(worker.program);
   if (program && failure) program.failure ??= failure;
+  if (worker.clears) memories.drop(worker.clears);
   const { slot, program: number } = worker;
   if (slot) kernel.exports.page_retire(slot);
   left(worker);
@@ -167,30 +215,39 @@ function gone(worker: TaskWorker, failure?: string) {
 
 function ended(number: number, status: number, terminated: number) {
   const program = programs.get(number);
-  if (!program) return;
-  memories.ending(program.share.memory);
-  // The others leave as soon as they next ask the kernel anything; one that computes on is taken away.
-  const deadline = Date.now() + kPatience;
-  const settle = () => {
-    if (program.tasks.size && Date.now() < deadline) return void setTimeout(settle, 1);
-    // A worker that is taken away may write on for a moment, so its memory is not used again.
-    const { memory } = program.share;
-    if (program.tasks.size || !memories.keep(memory, writtenOf(number, memory))) memories.drop(memory);
-    for (const worker of [...program.tasks]) {
-      gone(worker);
-      endWorker(worker, true);
-    }
-    programs.delete(number);
-    // What its other workers wrote last may not have been told of yet.
-    passOn();
-    kernel.exports.page_forget(number);
-    const own = awaited.get(number);
-    awaited.delete(number);
-    own?.({ status, terminated, failure: program.failure });
-    // Whoever started another one learns how it ended, and not what went wrong in it.
-    if (!own && program.failure) note(`program ${number} ended by ${status}: ${program.failure}`);
-  };
-  settle();
+  if (!program || program.end) return;
+  memories.ending(program.memory);
+  // Its tasks leave as they next ask the kernel anything or begin a turn of a loop; one that does neither is taken away.
+  stop(program.image, program.memory);
+  program.end = { status, terminated, late: setTimeout(() => finish(number, program), kPatience) };
+  if (!program.tasks.size) finish(number, program);
+}
+
+/** Nothing of it runs any more, or nothing but what is taken away. */
+function finish(number: number, program: Program) {
+  const { memory, failure, tasks } = program, { status, terminated, late } = program.end!;
+  clearTimeout(late);
+  const parts = memories.toClear(memory, writtenOf(number, memory)), isQuiet = !tasks.size;
+  for (const worker of [...tasks]) {
+    gone(worker);
+    endWorker(worker, true);
+  }
+  programs.delete(number);
+  // What its other workers wrote last may not have been told of yet.
+  passOn();
+  kernel.exports.page_forget(number);
+  const own = awaited.get(number);
+  awaited.delete(number);
+  own?.({ status, terminated, failure });
+  // Whoever started another one learns how it ended, and not what went wrong in it.
+  if (!own && failure) note(`program ${number} ended by ${status}: ${failure}`);
+  // It is cleared by a worker that ran in it, while others go on. One that is taken away may write on for a moment, and its
+  // memory is not used again.
+  const at = isQuiet ? idle.findLastIndex(({ has }) => has.has(memory)) : -1;
+  if (at < 0) return memories.drop(memory);
+  const [worker] = idle.splice(at, 1);
+  worker.clears = memory;
+  toTask(worker, { say: "clear", memoryNumber: memories.numberOf(memory), parts });
 }
 
 /** The parts of a program's memory that may hold something; the others read as zero. */
@@ -199,8 +256,8 @@ function writtenOf(number: number, { buffer }: WebAssembly.Memory): Part[] {
   for (let at = 0; ; ) {
     const begin = exports.page_written_from(number, at), end = exports.page_written_to(number, at);
     if (begin === end || begin >= buffer.byteLength) return parts;
-    // A stack that no task has begun on yet may lie behind what there is of the memory.
-    parts.push([begin, Math.min(end, buffer.byteLength)]);
+    // A stack that no task has begun on yet may lie behind what there is of the memory. It is gone through by pages.
+    parts.push([Math.floor(begin / kPage) * kPage, Math.min(Math.ceil(end / kPage) * kPage, buffer.byteLength)]);
     at = end;
   }
 }
@@ -213,21 +270,23 @@ function tellHoles(number: number, memory: WebAssembly.Memory) {
 // A worker that waits for a task collects nothing, and what it had of a program before is there until it does.
 // Those that had one of a memory that is not used again are ended, and the engine has its range back.
 function dropped(memory: WebAssembly.Memory) {
-  for (const worker of idle.filter(({ seen }) => seen.has(memory))) {
+  for (const worker of idle.filter(({ has }) => has.has(memory))) {
     idle.splice(idle.indexOf(worker), 1);
     endWorker(worker);
   }
   for (const { tasks } of programs.values())
-    for (const worker of tasks) worker.ends ||= worker.seen.has(memory);
+    for (const worker of tasks) worker.ends ||= worker.has.has(memory);
 }
 
 /** Puts the program in a memory of its own, and starts it. */
 async function place(number: number, module: WebAssembly.Module, most: number, isLarge = false) {
   const image = imageOf(module);
   // One that asks for what is not there is refused before any of it runs.
-  namesFor(module, image, kernel.exports, lenient);
+  namesFor(module, image, kernel.openkal, lenient);
   const kLargeImage = 16 << 20;
-  const memory = await memories.make(image.end, most, isLarge || image.end > kLargeImage ? kLarge : kSmall);
+  const had = numberOf(module), memory = await memories.make(image.end, most, isLarge || image.end > kLargeImage ? kLarge : kSmall,
+    (memory) => hadLast.get(memory) === had);
+  hadLast.set(memory, had);
   const slot = begunIn(memory, () => {
     // Where the image lies is all of a hole that is not cleared as it is given out.
     for (const [begin, end] of memories.holes(memory))
@@ -235,7 +294,7 @@ async function place(number: number, module: WebAssembly.Module, most: number, i
     tellHoles(number, memory);
     return kernel.exports.page_begin(number, image.base, image.end, image.entry, memories.largest(memory));
   });
-  programs.set(number, { share: { number, module, memory, memoryNumber: memories.numberOf(memory), lenient }, tasks: new Set() });
+  programs.set(number, { module, memory, image, tasks: new Set() });
   start(number, slot, { isFirst: true });
 }
 
@@ -255,16 +314,19 @@ function begunIn(memory: WebAssembly.Memory, begin: () => number): number {
 /** Begins a program in a copy of another one's memory, with the thread register of the task that asked for it. */
 async function copy(number: number, from: number, thread: bigint) {
   try {
-    const { share } = programs.get(from)!;
-    const parts = writtenOf(number, share.memory);
-    const memory = await memories.make(parts.at(-1)![1], most, kPassing);
+    const { module, image, memory: whose } = programs.get(from)!, had = numberOf(module);
+    const parts = writtenOf(number, whose);
+    const memory = await memories.make(parts.at(-1)![1], most, kPassing, (memory) => hadLast.get(memory) === had);
+    hadLast.set(memory, had);
     const slot = begunIn(memory, () => {
-      const all = new Uint8Array(memory.buffer), others = new Uint8Array(share.memory.buffer);
-      for (const [begin, end] of parts) all.set(others.subarray(begin, end), begin);
+      // Of a stack most was never written to, and the memory is clear.
+      const all = new Uint8Array(memory.buffer), others = new Uint8Array(whose.buffer), { next } = sweeper(whose), kSome = 16 * kPage;
+      for (const [begin, end] of parts)
+        for (let at = begin; (at = next(at, end)) < end; at += kSome) all.set(others.subarray(at, Math.min(at + kSome, end)), at);
       tellHoles(number, memory);
       return kernel.exports.page_begin_copy(number);
     });
-    programs.set(number, { share: { ...share, number, memory, memoryNumber: memories.numberOf(memory) }, tasks: new Set() });
+    programs.set(number, { module, memory, image, tasks: new Set() });
     start(number, slot, { thread });
   } catch (error) {
     programs.delete(number);
@@ -315,10 +377,10 @@ class Overheard {
 }
 const overheard = new Map<number, Overheard>();
 
-/** Has okbc write a module from an image, as a program like any other. */
-async function translate(image: Uint8Array, path: string, okbc: string, told: (percent: number) => void): Promise<void> {
+/** Has okbc write a module from an image, as a program like any other, and keeps it among the user's own. */
+async function translate(own: string, digest: string, image: Uint8Array, okbc: string, told: (percent: number) => void): Promise<WebAssembly.Module> {
   const { exports } = kernel;
-  const from = `${path}.image`, to = `${path}.new`;
+  const from = `${own}/${digest}.image`, to = `${own}/${digest}.new`;
   putFile(from, image);
   const outlet = exports.page_new_outlet();
   const heard = new Overheard(told);
@@ -330,7 +392,9 @@ async function translate(image: Uint8Array, path: string, okbc: string, told: (p
     });
     const { status, failure } = await new Promise<Ended>((ended) => awaited.set(number, ended));
     if (status) throw new Error(failure || heard.reason || `okbc ended with ${status}`);
-    kernel.call("page_rename", to, path);
+    const module = await withFile(to, compiled);
+    translations.keep(own, digest, to, module);
+    return module;
   } finally {
     overheard.delete(outlet);
     exports.page_close(outlet);
@@ -339,7 +403,7 @@ async function translate(image: Uint8Array, path: string, okbc: string, told: (p
   }
 }
 
-const translations = new Map<string, { ended: Promise<void>; percent: number }>();
+const translating = new Map<string, { ended: Promise<WebAssembly.Module>; percent: number }>();
 
 /**
  * The module an image was translated to, by what the image is; it is translated where it was not yet. `what' it is, and
@@ -347,37 +411,35 @@ const translations = new Map<string, { ended: Promise<void>; percent: number }>(
  */
 async function translatedAs(number: number, digest: string, what: string, started: string,
                             image: () => Promise<Uint8Array>): Promise<WebAssembly.Module> {
-  const cache = kernel.text((to, room) => kernel.exports.page_translations(number, to, room));
-  const path = `${cache}/${digest}-${kTranslation}`;
-  if (kernel.call("page_file_size", path) < 0) {
-    if (!translator) throw new NotTranslated(`${what} is not translated yet: okbc writes ${path} from it`);
-    const okbc = translator;
-    let going = translations.get(path);
-    if (!going) {
-      const begun = going = { percent: 0, ended: Promise.resolve() };
-      begun.ended = image().then((bytes) => translate(bytes, path, okbc, (percent) => void (begun.percent = percent)))
-        .finally(() => translations.delete(path));
-      translations.set(path, going);
-    }
-    // A large program takes a while; whoever waits is told what for, and how far it is.
-    let told = -1;
-    const name = started.split("/").at(-1)!.replace(/\.ok[be]$/, "");
-    const { ended } = going, tell = (percent: number) => {
-      if (percent !== told) say({ say: "translating", name, percent: told = percent });
-    };
-    const often = setInterval(() => tell(going.percent), 1000);
-    try {
-      await ended.catch((error) => {
+  const own = translations.ofUser(number), key = `${own}/${digest}`;
+  let going = translating.get(key);
+  if (!going) {
+    const begun = going = { percent: 0, ended: undefined! as Promise<WebAssembly.Module> };
+    begun.ended = translations.find(own, digest, (path) => withFile(path, compiled)).then(async (there) => {
+      if (there) return there;
+      if (!translator) throw new NotTranslated(`${what} is not translated yet, and there is no okbc here to do it (${digest})`);
+      try {
+        return await translate(own, digest, await image(), translator, (percent) => void (begun.percent = percent));
+      } catch (error) {
         if (error instanceof NoMemory) throw error;
-        throw new NotTranslated(`${what} could not be translated: ${error.message}`);
-      });
-      return await withFile(path, compiled);
-    } finally {
-      clearInterval(often);
-      if (told >= 0) tell(100);
-    }
+        throw new NotTranslated(`${what} could not be translated: ${(error as Error).message}`);
+      }
+    }).finally(() => translating.delete(key));
+    translating.set(key, going);
   }
-  return withFile(path, compiled);
+  // A large program takes a while; whoever waits is told what for, and how far it is.
+  let told = -1;
+  const name = started.split("/").at(-1)!.replace(/\.ok[be]$/, "");
+  const { ended } = going, tell = (percent: number) => {
+    if (percent !== told) say({ say: "translating", name, percent: told = percent });
+  };
+  const often = setInterval(() => tell(going.percent), 1000);
+  try {
+    return await ended;
+  } finally {
+    clearInterval(often);
+    if (told >= 0) tell(100);
+  }
 }
 
 async function moduleOfOkb(number: number, file: Readable, started: string): Promise<WebAssembly.Module> {
@@ -531,7 +593,8 @@ let hasVolume = false;
 let held = 0;
 
 /** Has the volume read from where it is kept, by a worker that then writes what changes. */
-function openVolume(volume: string, capacity: number) {
+function openVolume(volume: string, from: string, capacity: number) {
+  if (isLeaving) return;
   hasVolume = true;
   const store = spawn("store");
   const ends = Promise.withResolvers<void>();
@@ -546,7 +609,7 @@ function openVolume(volume: string, capacity: number) {
     };
     store.listen((message: FromStore) => {
       if (message.say === "closed") {
-        store.end();
+        void store.end();
         ends.resolve();
       } else if (message.error === undefined) {
         isOpen = true;
@@ -556,9 +619,11 @@ function openVolume(volume: string, capacity: number) {
   });
   const asked: ToStore = {
     kernel: share, worker: ++workers, stack: kernel.exports.page_take(kTaskStack) >>> 0,
-    stackSize: kTaskStack, volume, capacity,
+    stackSize: kTaskStack, volume, from, capacity,
   };
   store.post(asked);
+  // What was there is the volume until something is written.
+  if (from) opened = opened.then(save);
 }
 
 /** Everything that was done so far is where it is kept, if it is kept anywhere. */
@@ -571,10 +636,30 @@ async function save() {
   if (error) throw refusal("the volume could not be written", error);
 }
 
+/** The snapshots there are, in the order they were taken in. */
+function snapshots(): Snapshot[] {
+  const { exports } = kernel, kTime = 8, kLongest = 255;
+  const at = exports.page_take(kTime + kLongest) >>> 0, all: Snapshot[] = [];
+  for (;;) {
+    const size = exports.page_snapshot(all.length, at + kTime, kLongest, at);
+    if (!size) break;
+    const bytes = kernel.bytes(at, kTime + size).slice();
+    all.push({ name: new TextDecoder().decode(bytes.subarray(kTime)), taken: new DataView(bytes.buffer).getFloat64(0, true) });
+  }
+  exports.page_give_back(at);
+  return all;
+}
+
 // What is said before the volume was read waits for that, in the order it was said in.
 let waiting: ToKeeper[] | undefined;
 
 page.listen((message: ToKeeper) => {
+  if (message.say === "leave") {
+    isLeaving = true;
+    for (const { image, memory } of programs.values()) stop(image, memory);
+    if (programsStopped) Atomics.store(programsStopped, 0, 1);
+    return void endAll().then(() => say({ say: "left" }));
+  }
   if (waiting) waiting.push(message);
   else heardFromPage(message);
 });
@@ -584,22 +669,12 @@ function answer(id: number, asked: Promise<unknown>) {
     say({ say: "answer", id, error: error instanceof Error ? error.message : String(error) }));
 }
 
-/** What there is for all memories, as a worker finds that is ended after. */
-function measured(): Promise<number> {
-  const port = spawn("task");
-  return new Promise<number>((resolve, reject) => {
-    port.listen((message: FromTask) => {
-      if (message.say === "measured") resolve(message.units);
-    }, reject);
-    port.post({ say: "measure" } satisfies ToTask);
-  }).finally(() => port.end());
-}
-
 async function begins(message: ToKeeper & { say: "begin" }) {
   lenient = message.lenient;
   trusted = message.trusted;
   translator = message.translator;
-  memories = await Memories.of(message.least, message.reserve, measured, dropped);
+  programsStopped = message.stopped;
+  memories = new Memories(message.least, message.reserve, dropped, () => say({ say: "collect" }));
   share = { module: message.module, memory: await memories.kernels(message.kernelMemory) };
   kernel = new Kernel(share, {
     start: () => {},
@@ -610,16 +685,17 @@ async function begins(message: ToKeeper & { say: "begin" }) {
     outside: (way) => queueMicrotask(() => network?.stirred(way)),
     secret: () => {},
     copy: () => {},
-    memoryOf: (number) => programs.get(number)?.share.memory,
+    memoryOf: (number) => programs.get(number)?.memory,
     output: () => queueMicrotask(passOn),
     ended: (...end) => queueMicrotask(() => ended(...end)),
   });
   kernel.exports.__wasm_call_ctors();
+  translations = new Translations(kernel);
   // Files have three quarters of it, or what was said.
   held = Math.min(message.files ?? Infinity, memories.largest(share.memory) * 0.75);
   kernel.exports.page_volume_limit(held);
   kernel.exports.page_secrets(Number(message.secrets));
-  if (message.volume) openVolume(message.volume, message.capacity);
+  if (message.volume) openVolume(message.volume, message.from, message.capacity);
   if (message.network)
     network = new Network(kernel, message.network, (servers) => {
       // The C library asks the name servers this file names.
@@ -648,6 +724,7 @@ function heardFromPage(message: ToKeeper) {
       switch (message.what) {
         case "opened": return answer(id, opened.then(() => hasVolume ? Infinity : held));
         case "save": return answer(id, opened.then(save));
+        case "snapshots": return answer(id, opened.then(snapshots));
         case "finish":
           kernel.exports.page_store_finish();
           return answer(id, closed);

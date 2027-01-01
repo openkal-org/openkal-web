@@ -1,5 +1,5 @@
 // The kernel as one worker has it: an instance of its own over the memory all of them share, and the
-// host it asks (src/host/host.cppm).
+// port it asks (src/port.cpp).
 
 export interface KernelShare {
   module: WebAssembly.Module;
@@ -25,6 +25,11 @@ export interface Guest {
   resume(call: number): void;
   /** The thread register, as the program last set it. */
   thread(): bigint;
+  /**
+   * Makes the instance as a new one is, for another task that begins with this thread register; for the first of a program it
+   * puts the image in the memory, which was cleared. Not every module has it.
+   */
+  renew?(isFirst: boolean, thread: bigint): void;
 }
 
 /** What the kernel has to say to the page's worker, from whichever worker it is asked in. */
@@ -57,6 +62,7 @@ const kGrowth = 256; // units: a program's memory grows by 16 MiB or by more
 export class Kernel {
   readonly exports: Record<string, any>;
   readonly memory: WebAssembly.Memory;
+  #openkal: Map<string, Function> | undefined;
   #guest: Guest | undefined;
   #bytes: Uint8Array;
   #guestBytes = new Uint8Array();
@@ -82,6 +88,24 @@ export class Kernel {
       wasi_snapshot_preview1: { fd_close: () => 0, fd_write: () => 0, fd_seek: () => 0 },
     });
     this.exports = instance.exports;
+  }
+
+  /** openkal's functions by their names, as a program's module imports them. */
+  get openkal(): ReadonlyMap<string, Function> {
+    if (this.#openkal) return this.#openkal;
+    const { page_names, page_name_count, __indirect_function_table: table } = this.exports;
+    const count = page_name_count() as number, kWord = 4;
+    const at = page_names() >>> 0, words = this.bytes(at, 2 * kWord * count);
+    const view = new DataView(words.buffer, words.byteOffset, words.length);
+    const nameAt = (address: number) => {
+      const kLongest = 64;
+      const bytes = this.bytes(address, kLongest);
+      return new TextDecoder().decode(bytes.slice(0, bytes.indexOf(0)));
+    };
+    return this.#openkal = new Map(Array.from({ length: count }, (_, index) => [
+      nameAt(view.getUint32(2 * kWord * index, true)),
+      table.get(view.getUint32(2 * kWord * index + kWord, true)) as Function,
+    ]));
   }
 
   /** The program whose task this worker runs, or none. */
@@ -287,11 +311,16 @@ export function guestOf(
   const least = instance.exports["okbc.least"] as WebAssembly.Global | undefined;
   if (least) room.value = Math.max(room.value, least.value);
   const enter = instance.exports["okbc.enter"] as Function;
+  const renew = instance.exports["okbc.renew"] as Function | undefined;
   const resume = instance.exports["okbc.continue"] as Function | undefined;
   return {
     memory,
     enter: (address, first, second, stack) => enter(BigInt(address), first, second, BigInt(stack), thread),
     thread: () => (instance.exports["okbc.thread"] as WebAssembly.Global | undefined)?.value ?? 0n,
     resume: (call) => resume!(BigInt(call)),
+    renew: renew && ((isFirst, next) => {
+      thread = next;
+      renew(Number(isFirst));
+    }),
   };
 }

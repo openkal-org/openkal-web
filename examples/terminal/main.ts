@@ -3,6 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { Host } from "../../web/src/host.ts";
+import { isolated } from "../../web/src/isolate.ts";
 import { Machine, type MachineOptions } from "../../web/src/machine.ts";
 import { fill, sizeOf, type Parts } from "./files.ts";
 
@@ -71,6 +72,7 @@ async function begun(options: MachineOptions): Promise<[Machine, number]> {
 }
 
 async function run() {
+  await isolated("isolating.js"); // where it is not, the machine says so
   const began = performance.now();
   const [kernel, settings] = await Promise.all([
     WebAssembly.compileStreaming(fetch("kernel.wasm")), fetch("settings.json").then((said) => said.json() as Promise<Settings>)]);

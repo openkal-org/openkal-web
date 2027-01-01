@@ -8,8 +8,10 @@ import { join } from "node:path";
 import { Host } from "../src/host.ts";
 import { Machine, type MachineOptions } from "../src/machine.ts";
 import type { Kernel } from "../src/kernel.ts";
-import { kLarge, Memories } from "../src/memories.ts";
+import { type Engine, kLarge, kUnit, Memories, NoMemory } from "../src/memories.ts";
 import { Network } from "../src/network.ts";
+import { kPage, sweeper } from "../src/sweep.ts";
+import { Translations } from "../src/translations.ts";
 import { guestFile } from "./guest.ts";
 import { echoes, serving, withNetwork, type Serving } from "./serving.ts";
 import { cases } from "./cases.ts";
@@ -24,6 +26,12 @@ after(async () => {
   served.close();
   echoing.close();
   await rm(directory, { recursive: true, force: true });
+});
+
+test("the kernel has every function it asks its port for", () => {
+  // The linker leaves what nobody defines to the page, as it has to for what the page does give.
+  const lacks = WebAssembly.Module.imports(kernel).filter(({ module, name }) => module === "env" && name.startsWith("_Z"));
+  assert.deepEqual(lacks, []);
 });
 
 for (const [name, body] of Object.entries(cases))
@@ -43,10 +51,120 @@ for (const [name, body] of Object.entries(cases))
 
 test("the kernel's memory has its size from the beginning, and each memory a number", async () => {
   // Why it must not grow is said in memories.ts; what happens where it does is seen in one page of eight.
-  const memories = await Memories.of(2 ** 28, undefined, async () => Infinity, () => {}), own = await memories.kernels(2 ** 28);
+  const memories = new Memories(2 ** 28, undefined, () => {}, () => {}), own = await memories.kernels(2 ** 28);
   assert.equal(own.buffer.byteLength, memories.largest(own));
   const [one, other] = [await memories.make(65536, 2 ** 29, kLarge), await memories.make(65536, 2 ** 29, kLarge)];
   assert.equal(new Set([own, one, other].map((memory) => memories.numberOf(memory))).size, 3);
+});
+
+/** An engine whose memories share a range, as WebKit's: what nobody has any more is free once a memory is refused. */
+class Range implements Engine {
+  readonly all: number;
+  taken = 0;
+  garbage = 0;
+  constructor(bytes: number) {
+    this.all = bytes / kUnit;
+  }
+  hold(units: number) {
+    if (this.taken + units > this.all) return undefined;
+    this.taken += units;
+    return { letGo: () => void (this.taken -= units) };
+  }
+  refuse() {
+    this.taken -= this.garbage, this.garbage = 0;
+  }
+  memory(initial: number, most: number) {
+    if (this.taken + most > this.all) this.refuse();
+    if (this.taken + most > this.all) return undefined;
+    this.taken += most;
+    return new WebAssembly.Memory({ initial, maximum: most, shared: true });
+  }
+}
+const kMiB = 2 ** 20;
+/** How much programs take until one is refused. */
+const takenBy = async (memories: Memories) => {
+  for (let taken = 0; ; ) {
+    const memory = await memories.make(kUnit, 2 ** 32, kLarge).catch((error) => assert.ok(error instanceof NoMemory));
+    if (!memory) return taken;
+    taken += memories.largest(memory);
+  }
+};
+
+test("where memories share a range, a part of it is left to the engine", async () => {
+  const range = new Range(1920 * kMiB), memories = new Memories(128 * kMiB, undefined, () => {}, () => {}, range);
+  const taken = (await memories.kernels(2 ** 30)).buffer.byteLength + await takenBy(memories);
+  assert.ok(taken > 1920 * kMiB * 0.75 && taken <= 1920 * kMiB * 0.875, `${taken / kMiB} MiB`);
+});
+
+test("a machine has what the ones before it had, though the engine was not asked for it yet", async () => {
+  const range = new Range(1920 * kMiB);
+  for (const rest of [0, 64, 300]) {
+    const begun = Date.now(), before = range.taken;
+    range.garbage = range.taken = range.all - rest * 16;
+    const memories = new Memories(128 * kMiB, undefined, () => {}, () => {}, range);
+    const kernel = await memories.kernels(2 ** 30), taken = kernel.buffer.byteLength + await takenBy(memories);
+    assert.ok(Date.now() - begun < 9000, `${Date.now() - begun} ms`);
+    assert.ok(taken > 1920 * kMiB * 0.7, `${taken / kMiB} of 1920 MiB where ${rest} were left, ${before}`);
+    range.taken = range.garbage = 0;
+  }
+});
+
+test("what the page has as garbage is asked back where there is little", async () => {
+  const range = new Range(1920 * kMiB), begun = Date.now();
+  let ofPage = range.taken = range.all - 64 * 16, asked = 0;
+  const memories = new Memories(128 * kMiB, undefined, () => {}, () => void (range.taken -= ofPage, ofPage = 0, ++asked), range);
+  await memories.kernels(2 ** 28);
+  await memories.make(kUnit, 2 ** 28, kLarge);
+  assert.ok(asked > 0 && Date.now() - begun < 1000, `asked ${asked} times, ${Date.now() - begun} ms`);
+});
+
+test("the translations that were used least recently make room for a new one", async () => {
+  const kGiB = 2 ** 30, kHour = 3_600_000, module = await WebAssembly.compile(guest), own = "/cache";
+  const nameOf = (digit: string) => `${digit.repeat(64)}-wasm32-2`;
+  /** Files of one directory, by their names: how large each is and when it was used, in ms. */
+  const files = new Map([["a", 0.5 * kGiB, 1], ["b", 0.4 * kGiB, 5], ["c", 0.3 * kGiB, 3]].map(
+    ([digit, size, used]) => [nameOf(digit as string), { size: size as number, modified: used as number * kHour }]));
+  files.set("something else", { size: 2 * kGiB, modified: 0 }).set("new", { size: 0.2 * kGiB, modified: 9 * kHour });
+  const bytes = new Uint8Array(4096), told = (path: string) => path.slice(own.length + 1), kAt = 8;
+  const fake = {
+    exports: { page_take: () => kAt, page_give_back: () => {} },
+    bytes: (at: number, size: number) => bytes.subarray(at, at + size),
+    call(name: string, ...values: any[]) {
+      if (name === "page_remove") return files.delete(told(values[0]));
+      if (name === "page_touch") return files.get(told(values[0]))!.modified = Date.now();
+      if (name === "page_rename") return files.set(told(values[1]), files.get(told(values[0]))!), files.delete(told(values[0]));
+      assert.equal(name, "page_entry_after");
+      const next = [...files.keys()].sort().find((each) => each > values[1]);
+      if (values[0] !== own || !next) return 0;
+      const { size, modified } = files.get(next)!, [to, , at] = values.slice(2);
+      bytes.set(new TextEncoder().encode(next), to);
+      new Float64Array(bytes.buffer, at, 3).set([1, size, modified * 1e6]);
+      return next.length;
+    },
+  };
+  const translations = new Translations(fake as unknown as Kernel);
+  translations.keep(own, "d".repeat(64), `${own}/new`, module);
+  assert.deepEqual([...files.keys()].sort(), ["b", "c", "d"].map(nameOf).concat("something else"));
+  assert.equal(await translations.find(own, "b".repeat(64), async () => module), module);
+  assert.ok(Date.now() - files.get(nameOf("b"))!.modified < kHour, "it is marked as used");
+  assert.equal(await translations.find(own, "a".repeat(64), async () => module), undefined);
+});
+
+test("of a memory what holds something is found and cleared, by pages", () => {
+  const memory = new WebAssembly.Memory({ initial: 64, maximum: 64, shared: true }), all = new Uint8Array(memory.buffer);
+  const { next, clear } = sweeper(memory), end = all.length;
+  assert.equal(next(0, end), end);
+  for (const at of [0, 4095, 8192 + 77, 1 << 20, end - 1]) {
+    all[at] = 1;
+    const page = Math.floor(at / kPage) * kPage;
+    assert.equal(next(0, end), page, `a byte at ${at}`);
+    assert.equal(next(page + kPage, end), end);
+    assert.equal(clear(0, end), 1);
+    assert.equal(all[at], 0);
+  }
+  all.fill(5, 4096, 4 * 4096);
+  assert.equal(clear(8192, end), 2);
+  assert.equal(next(0, end), 4096);
 });
 
 test("whoever has the page runs a program in a terminal of its own, and keeps its secrets", { timeout: 20_000 }, async () => {
