@@ -126,6 +126,9 @@ export class Memories {
   readonly #spare: WebAssembly.Memory[] = [];
   readonly #held = new WeakMap<WebAssembly.Memory, number>();
   readonly #holes = new WeakMap<WebAssembly.Memory, Part[]>();
+  /** Settled as one is kept for the next program. */
+  #kept = Promise.withResolvers<void>();
+  #suits: (memory: WebAssembly.Memory) => boolean = () => false;
 
   /** Told of each that is not used again: the engine has its range back once nobody holds it. */
   readonly #dropped: (memory: WebAssembly.Memory) => void;
@@ -206,15 +209,16 @@ export class Memories {
   /**
    * One of `end' bytes at least, that may grow to `most' bytes; where all have to share, to what its kind has. The parts
    * are of the whole, so that a memory suits the next program of its kind. A small program has no more than half of what is
-   * left, for more are to come; a large one may take all of it.
+   * left, for more are to come; a large one may take all of it. Of those that wait one that `suits' goes first.
    */
-  async make(end: number, most: number, kind: Kind): Promise<WebAssembly.Memory> {
+  async make(end: number, most: number, kind: Kind, suits: (memory: WebAssembly.Memory) => boolean = () => false): Promise<WebAssembly.Memory> {
+    this.#suits = suits;
     const initial = Math.ceil(end / kUnit), wanted = Math.min(kWhole, Math.ceil(most / kUnit));
     if (wanted < initial) throw this.#none(initial);
     const least = Math.min(wanted, Math.max(initial, this.#least));
     const kMoment = 50;
     // Where a program just ended, or a range is on its way back to the engine, there is one in a moment.
-    for (let begun = Date.now(); ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+    for (let begun = Date.now(); ; await Promise.race([this.#kept.promise, new Promise((resolve) => setTimeout(resolve, 20))])) {
       this.#look();
       const given = this.#given(wanted, least, kind);
       // One of a large program's is the last that a small one takes: the next large one would find none.
@@ -273,9 +277,9 @@ export class Memories {
     return memory;
   }
 
-  /** The smallest that waits and may grow to `units', but not to more than `most'. */
+  /** The smallest that waits and may grow to `units', but not to more than `most'; before it one that suits. */
   #again(initial: number, units: number, most = Infinity): WebAssembly.Memory | undefined {
-    this.#spare.sort((one, other) => this.#most.get(one)! - this.#most.get(other)!);
+    this.#spare.sort((one, other) => Number(this.#suits(other)) - Number(this.#suits(one)) || this.#most.get(one)! - this.#most.get(other)!);
     for (let at = 0; at < this.#spare.length; ++at) {
       const memory = this.#spare[at], lacks = initial - memory.buffer.byteLength / kUnit;
       if (this.#most.get(memory)! < units || this.#most.get(memory)! > most) continue;
@@ -303,31 +307,40 @@ export class Memories {
   }
 
   /**
-   * Takes one back for the next program, cleared but for large parts in which nothing was given out; false where it is
-   * not kept. Where all have to share, more of them are: what is dropped comes back to the engine when it pleases.
+   * What is to be cleared before the next program has it, by the parts that were written to. Large ones between them, in which
+   * nothing was given out, are left as they are (`holes').
    */
-  keep(memory: WebAssembly.Memory, written: Part[]): boolean {
-    const kHole = 8 * kMiB * kUnit, isShared = this.#total !== undefined, mostSpare = isShared ? 8 : 4;
-    const mostHeld = Math.min(512 * kMiB, isShared ? Math.max(48 * kMiB, this.#total! * kLarge.part) : 48 * kMiB) * kUnit;
-    const holes: Part[] = [], bytes = new Uint8Array(memory.buffer);
-    let at = 0;
-    for (const [begin, end] of [...written, [bytes.length, bytes.length] as Part]) {
-      if (begin - at >= kHole) holes.push([at, begin]);
+  toClear(memory: WebAssembly.Memory, written: Part[]): Part[] {
+    const kHole = 8 * kMiB * kUnit, size = memory.buffer.byteLength, parts: Part[] = [], holes: Part[] = [];
+    let at = 0, from = 0;
+    for (const [begin, end] of [...written, [size, size] as Part]) {
+      if (begin - at >= kHole) {
+        if (at > from) parts.push([from, at]);
+        holes.push([at, begin]);
+        from = begin;
+      }
       at = end;
     }
-    const size = holes.reduce((all, [begin, end]) => all - (end - begin), bytes.length);
-    const held = Math.max(size, this.#held.get(memory) ?? 0);
+    if (size > from) parts.push([from, size]);
+    this.#holes.set(memory, holes);
+    return parts;
+  }
+
+  /**
+   * Takes one back for the next program, once it was cleared; false where it is not kept. `bytes' were written to, which
+   * the engine holds. Where all have to share, more are kept: what is dropped comes back to the engine when it pleases.
+   */
+  keep(memory: WebAssembly.Memory, bytes: number): boolean {
+    const isShared = this.#total !== undefined, mostSpare = isShared ? 8 : 4;
+    const mostHeld = Math.min(512 * kMiB, isShared ? Math.max(48 * kMiB, this.#total! * kLarge.part) : 48 * kMiB) * kUnit;
+    const held = Math.max(bytes, this.#held.get(memory) ?? 0);
     if (this.#spare.length >= mostSpare) return false;
     if (this.#spare.reduce((all, spare) => all + (this.#held.get(spare) ?? 0), held) > mostHeld) return false;
-    at = 0;
-    for (const [begin, end] of [...holes, [bytes.length, bytes.length]]) {
-      bytes.fill(0, at, begin);
-      at = end;
-    }
-    this.#holes.set(memory, holes);
     this.#held.set(memory, held);
     this.#spare.push(memory);
     this.#returning -= this.#most.get(memory)!;
+    this.#kept.resolve();
+    this.#kept = Promise.withResolvers<void>();
     return true;
   }
 

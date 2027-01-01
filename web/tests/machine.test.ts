@@ -10,6 +10,7 @@ import { Machine, type MachineOptions } from "../src/machine.ts";
 import type { Kernel } from "../src/kernel.ts";
 import { type Engine, kLarge, kUnit, Memories, NoMemory } from "../src/memories.ts";
 import { Network } from "../src/network.ts";
+import { kPage, sweeper } from "../src/sweep.ts";
 import { Translations } from "../src/translations.ts";
 import { guestFile } from "./guest.ts";
 import { echoes, serving, withNetwork, type Serving } from "./serving.ts";
@@ -135,6 +136,23 @@ test("the translations that were used least recently make room for a new one", a
   assert.equal(await translations.find(own, "b".repeat(64), async () => module), module);
   assert.ok(Date.now() - files.get(nameOf("b"))!.modified < kHour, "it is marked as used");
   assert.equal(await translations.find(own, "a".repeat(64), async () => module), undefined);
+});
+
+test("of a memory what holds something is found and cleared, by pages", () => {
+  const memory = new WebAssembly.Memory({ initial: 64, maximum: 64, shared: true }), all = new Uint8Array(memory.buffer);
+  const { next, clear } = sweeper(memory), end = all.length;
+  assert.equal(next(0, end), end);
+  for (const at of [0, 4095, 8192 + 77, 1 << 20, end - 1]) {
+    all[at] = 1;
+    const page = Math.floor(at / kPage) * kPage;
+    assert.equal(next(0, end), page, `a byte at ${at}`);
+    assert.equal(next(page + kPage, end), end);
+    assert.equal(clear(0, end), 1);
+    assert.equal(all[at], 0);
+  }
+  all.fill(5, 4096, 4 * 4096);
+  assert.equal(clear(8192, end), 2);
+  assert.equal(next(0, end), 4096);
 });
 
 test("whoever has the page runs a program in a terminal of its own, and keeps its secrets", { timeout: 20_000 }, async () => {

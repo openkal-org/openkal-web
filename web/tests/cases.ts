@@ -1,4 +1,5 @@
 // What the runner has to do, wherever it runs.
+import { againFile } from "./again.ts";
 import { archive } from "./archive.ts";
 import type { End, Machine, MachineOptions, ProgramOptions } from "../src/machine.ts";
 
@@ -79,6 +80,25 @@ export const cases: Record<string, Case> = {
     expect(end.status === 5 && !end.terminated, `status ${end.status}: ${end.failure}`);
     const next = await run(machine, guest, "hello");
     expect(next.status === 7, "and another runs after it");
+  },
+
+  "a program that is started again begins as new": async (machine, guest, expect) => {
+    await machine.putFile("/bin/again", await againFile(), { executable: true });
+    const once = async () => {
+      let output = "";
+      const program = await machine.run({ module: "/bin/again", output: (bytes) => void (output += text(bytes)) });
+      return `${(await program.ended).status} ${output}`;
+    };
+    const kNew = "7 first 3141 0 0\n";
+    for (let time = 1; time <= 8; ++time) {
+      const said = await once();
+      expect(said === kNew, `the ${time}th time it says ${said}`);
+    }
+    const atOnce = await Promise.all(Array.from({ length: 5 }, once));
+    expect(atOnce.every((said) => said === kNew), `five at once say ${atOnce}`);
+    // Another program in the memory it had, and then it again.
+    expect((await run(machine, guest, "hello")).status === 7, "another one runs between");
+    expect(await once() === kNew, "and after another one it is as new");
   },
 
   "a program whose code traps ends, and says why": async (machine, guest, expect) => {

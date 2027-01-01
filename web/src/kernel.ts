@@ -25,6 +25,11 @@ export interface Guest {
   resume(call: number): void;
   /** The thread register, as the program last set it. */
   thread(): bigint;
+  /**
+   * Makes the instance as a new one is, for another task that begins with this thread register; for the first of a program it
+   * puts the image in the memory, which was cleared. Not every module has it.
+   */
+  renew?(isFirst: boolean, thread: bigint): void;
 }
 
 /** What the kernel has to say to the page's worker, from whichever worker it is asked in. */
@@ -306,11 +311,16 @@ export function guestOf(
   const least = instance.exports["okbc.least"] as WebAssembly.Global | undefined;
   if (least) room.value = Math.max(room.value, least.value);
   const enter = instance.exports["okbc.enter"] as Function;
+  const renew = instance.exports["okbc.renew"] as Function | undefined;
   const resume = instance.exports["okbc.continue"] as Function | undefined;
   return {
     memory,
     enter: (address, first, second, stack) => enter(BigInt(address), first, second, BigInt(stack), thread),
     thread: () => (instance.exports["okbc.thread"] as WebAssembly.Global | undefined)?.value ?? 0n,
     resume: (call) => resume!(BigInt(call)),
+    renew: renew && ((isFirst, next) => {
+      thread = next;
+      renew(Number(isFirst));
+    }),
   };
 }
